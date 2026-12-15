@@ -26,6 +26,7 @@ export type ProviderDeps = {
   cwd?: string;
   tickets?: Array<{ id: string; title: string }>;
   replayContext?: ReplayContext;
+  systemPrompt?: string;
   piTimeoutMs?: number;
   geminiTimeoutMs?: number;
   decisionsTimeoutMs?: number;
@@ -245,7 +246,7 @@ export async function callPi(model: string, prompt: string, deps: ProviderDeps =
     "--model",
     trimmedModel,
     "--system-prompt",
-    SYSTEM,
+    deps.systemPrompt ?? SYSTEM,
     prompt,
   ];
 
@@ -332,7 +333,7 @@ export async function callGemini(spec: string, prompt: string, deps: ProviderDep
       method: "POST",
       headers: { "content-type": "application/json", "x-goog-api-key": key },
       body: JSON.stringify({
-        systemInstruction: { parts: [{ text: SYSTEM }] },
+        systemInstruction: { parts: [{ text: deps.systemPrompt ?? SYSTEM }] },
         contents: [{ role: "user", parts: [{ text: prompt }] }],
         generationConfig: { thinkingConfig: { thinkingLevel: level }, responseMimeType: "application/json" },
       }),
