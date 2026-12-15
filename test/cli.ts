@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { runAuditPersonaCli } from "./audit-persona.ts";
 import { runBisectRunsCli } from "./bisect.ts";
 import { runCompareCli } from "./compare.ts";
 import { runDiffPromptsCli } from "./diff-prompts.ts";
@@ -24,6 +25,7 @@ export const CLI_USAGE = [
   "Usage:",
   "  small-you init [dir] [options]       Bootstrap a new small-you project or eval suite",
   "  small-you doctor [dir] [options]     Lint small-you configs, prompts, traps, and fixtures",
+  "  small-you audit-persona [options]    Audit persona rules against fixture traps and assertions",
   "  small-you diff-prompts <a> <b>       Analyze added, removed, and modified prompt guardrails",
   "  small-you list-fixtures [options]    List available fixtures with metadata, tags, and trap IDs",
   "  small-you show-fixture <id> [opts]   Inspect fixture traps, tickets, and expected behaviors",
@@ -56,6 +58,8 @@ export async function runCli(argv: string[]): Promise<number> {
       return runInitCli(rest);
     case "doctor":
       return runDoctorCli(rest);
+    case "audit-persona":
+      return runAuditPersonaCli(rest);
     case "diff-prompts":
       return runDiffPromptsCli(rest);
     case "list-fixtures":
