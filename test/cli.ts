@@ -11,6 +11,7 @@ import { runListFixturesCli, runShowFixtureCli } from "./inspect.ts";
 import { runMatrixCli } from "./matrix.ts";
 import { runMetricsCli } from "./metrics.ts";
 import { runMain } from "./run.ts";
+import { runScrubCli } from "./scrubber.ts";
 import { runStabilityCli } from "./stability.ts";
 import { validateRepo } from "./validate.ts";
 
@@ -30,6 +31,7 @@ export const CLI_USAGE = [
   "  small-you stability [targets] [opts] Compute Wilson CIs and surface flaky traps across trials",
   "  small-you export [targets] [opts]    Export scored experiment results as RFC 4180 CSV or JSONL",
   "  small-you analyze-failures [opts]    Classify failed eval cases by root cause and cluster mistakes",
+  "  small-you scrub [targets] [opts]     Detect and redact PII, tokens, webhooks, and private paths",
   "  small-you gate [options]             Enforce CI regression thresholds against a baseline",
   "  small-you metrics [options]          Estimate token/cost budgets or summarize run latency and cost",
   "  small-you validate                   Validate this repository's templates, fixtures, and results",
@@ -66,6 +68,8 @@ export async function runCli(argv: string[]): Promise<number> {
       return runExportCli(rest);
     case "analyze-failures":
       return runAnalyzeFailuresCli(rest);
+    case "scrub":
+      return runScrubCli(rest);
     case "gate":
       return runGateCli(rest);
     case "metrics":
