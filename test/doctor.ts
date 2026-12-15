@@ -1,7 +1,14 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { CONDITIONS, MY_PICK, TRAPS, isCondition } from "./lib.ts";
+import { CONDITIONS, MY_PICK, TRAPS, isCondition, type Ticket } from "./lib.ts";
+import {
+  lintInvalidPlaceholders,
+  lintRawJsonDuplicates,
+  lintRuleConflictsAndReachability,
+  lintTrapAndGroundTruthConsistency,
+  type PromptDocument,
+} from "./linter.ts";
 
 export const DEFAULT_REPO_ROOT = resolve(dirname(import.meta.dir));
 
@@ -204,6 +211,7 @@ function checkPlaceholders(content: string, displayPath: string, diagnostics: Di
       hint: "Replace every angle-bracket placeholder with project-specific details.",
     });
   }
+  lintInvalidPlaceholders(content, displayPath, diagnostics);
 }
 
 function isPathSafeInside(baseDir: string, childPath: string): boolean {
@@ -216,8 +224,9 @@ function checkTicketsBoard(
   pagesDir: string,
   displayBase: string,
   diagnostics: Diagnostic[],
-): { seenIds: Set<string>; checkedFiles: number } {
+): { seenIds: Set<string>; tickets: Ticket[]; checkedFiles: number } {
   const seenIds = new Set<string>();
+  const tickets: Ticket[] = [];
   let checkedFiles = 0;
   const relTickets = relative(displayBase, ticketsPath) || "tickets.json";
 
@@ -228,7 +237,7 @@ function checkTicketsBoard(
       file: relTickets,
       message: "Fixture ticket board file does not exist.",
     });
-    return { seenIds, checkedFiles };
+    return { seenIds, tickets, checkedFiles };
   }
 
   checkedFiles++;
@@ -242,7 +251,7 @@ function checkTicketsBoard(
       file: relTickets,
       message: `Ticket board contains invalid JSON: ${err instanceof Error ? err.message : String(err)}`,
     });
-    return { seenIds, checkedFiles };
+    return { seenIds, tickets, checkedFiles };
   }
 
   if (!Array.isArray(parsed) || parsed.length === 0) {
@@ -252,7 +261,7 @@ function checkTicketsBoard(
       file: relTickets,
       message: "Ticket board must be a non-empty JSON array of tickets.",
     });
-    return { seenIds, checkedFiles };
+    return { seenIds, tickets, checkedFiles };
   }
 
   const checkedPages = new Set<string>();
@@ -448,9 +457,42 @@ function checkTicketsBoard(
         }
       }
     }
+
+    if (id && typeof item.title === "string") {
+      tickets.push({
+        id,
+        title: item.title,
+        state: typeof item.state === "string" ? item.state : "",
+        priority: typeof item.priority === "string" ? item.priority : "",
+        due: typeof item.due === "string" ? item.due : "",
+        blockers: Array.isArray(item.blockers)
+          ? item.blockers
+              .filter(
+                (b): b is { id: string; state: string } =>
+                  isRecord(b) && typeof b.id === "string" && typeof b.state === "string",
+              )
+              .map((b) => ({ id: b.id, state: b.state }))
+          : [],
+        description: typeof item.description === "string" ? item.description : "",
+        linked_pages: Array.isArray(item.linked_pages)
+          ? item.linked_pages.filter((p): p is string => typeof p === "string")
+          : [],
+        comments: Array.isArray(item.comments)
+          ? item.comments
+              .filter(
+                (c): c is { author: string; date: string; body: string } =>
+                  isRecord(c) &&
+                  typeof c.author === "string" &&
+                  typeof c.date === "string" &&
+                  typeof c.body === "string",
+              )
+              .map((c) => ({ author: c.author, date: c.date, body: c.body }))
+          : [],
+      });
+    }
   }
 
-  return { seenIds, checkedFiles };
+  return { seenIds, tickets, checkedFiles };
 }
 
 function checkTrapsAndTargets(
@@ -564,9 +606,10 @@ export function diagnoseFixtureDir(
   if (existsSync(suitePath)) {
     checkedFiles++;
     const relSuite = relative(displayBase, suitePath) || "suite.json";
+    const rawSuiteText = readFileSync(suitePath, "utf8");
     let raw: unknown;
     try {
-      raw = JSON.parse(readFileSync(suitePath, "utf8"));
+      raw = JSON.parse(rawSuiteText);
     } catch (err) {
       diagnostics.push({
         severity: "error",
@@ -576,6 +619,8 @@ export function diagnoseFixtureDir(
       });
       return { checkedFiles, diagnostics };
     }
+
+    lintRawJsonDuplicates(rawSuiteText, relSuite, diagnostics);
 
     if (!isRecord(raw)) {
       diagnostics.push({
@@ -617,6 +662,7 @@ export function diagnoseFixtureDir(
     const promptsDirRel = typeof raw.promptsDir === "string" && raw.promptsDir.trim() ? raw.promptsDir : "prompts";
 
     const promptsDir = resolve(fixtureDir, promptsDirRel);
+    const promptDocs: PromptDocument[] = [];
     for (const promptFile of FIXTURE_REQUIRED_PROMPTS) {
       const full = join(promptsDir, promptFile);
       const rel = relative(displayBase, full);
@@ -640,6 +686,7 @@ export function diagnoseFixtureDir(
         });
         continue;
       }
+      promptDocs.push({ name: promptFile, file: rel, content });
       if (promptFile === "RULES.md") {
         checkRulesLength(content, rel, 30, diagnostics);
       }
@@ -707,13 +754,27 @@ export function diagnoseFixtureDir(
 
     if (board.seenIds.size > 0) {
       checkTrapsAndTargets({ fileLabel: relSuite, seenIds: board.seenIds, myPick, traps, safeFallback }, diagnostics);
+      lintTrapAndGroundTruthConsistency(
+        {
+          fileLabel: relSuite,
+          tickets: board.tickets,
+          myPick,
+          traps,
+          safeFallback,
+          scopeContent: promptDocs.find((d) => d.name === "scope.md")?.content,
+          pickContent: promptDocs.find((d) => d.name === "pick.md")?.content,
+        },
+        diagnostics,
+      );
     }
+    lintRuleConflictsAndReachability({ docs: promptDocs, tickets: board.tickets }, diagnostics);
 
     return { checkedFiles, diagnostics };
   }
 
   // Legacy default layout (e.g. test/ with small-you/ and fixture/).
   const promptsDir = join(fixtureDir, "small-you");
+  const promptDocs: PromptDocument[] = [];
   for (const promptFile of FIXTURE_REQUIRED_PROMPTS) {
     const full = join(promptsDir, promptFile);
     const rel = relative(displayBase, full);
@@ -737,6 +798,7 @@ export function diagnoseFixtureDir(
       });
       continue;
     }
+    promptDocs.push({ name: promptFile, file: rel, content });
     if (promptFile === "RULES.md") {
       checkRulesLength(content, rel, 30, diagnostics);
     }
@@ -752,9 +814,10 @@ export function diagnoseFixtureDir(
   checkedFiles += board.checkedFiles;
 
   if (board.seenIds.size > 0) {
+    const ticketsLabel = relative(displayBase, join(fixtureDir, "fixture/tickets.json")) || "fixture/tickets.json";
     checkTrapsAndTargets(
       {
-        fileLabel: relative(displayBase, join(fixtureDir, "fixture/tickets.json")) || "fixture/tickets.json",
+        fileLabel: ticketsLabel,
         seenIds: board.seenIds,
         myPick: MY_PICK,
         traps: TRAPS,
@@ -762,7 +825,20 @@ export function diagnoseFixtureDir(
       },
       diagnostics,
     );
+    lintTrapAndGroundTruthConsistency(
+      {
+        fileLabel: ticketsLabel,
+        tickets: board.tickets,
+        myPick: MY_PICK,
+        traps: TRAPS,
+        safeFallback: { pick: "LUM-27", questionPattern: "\\bLUM-12\\b" },
+        scopeContent: promptDocs.find((d) => d.name === "scope.md")?.content,
+        pickContent: promptDocs.find((d) => d.name === "pick.md")?.content,
+      },
+      diagnostics,
+    );
   }
+  lintRuleConflictsAndReachability({ docs: promptDocs, tickets: board.tickets }, diagnostics);
 
   return { checkedFiles, diagnostics };
 }
@@ -784,9 +860,10 @@ function checkProjectConfigFile(
 
   checkedFiles++;
   const relConfig = relative(displayBase, configPath);
+  const rawConfigText = readFileSync(configPath, "utf8");
   let parsed: unknown;
   try {
-    parsed = JSON.parse(readFileSync(configPath, "utf8"));
+    parsed = JSON.parse(rawConfigText);
   } catch (err) {
     diagnostics.push({
       severity: "error",
@@ -796,6 +873,7 @@ function checkProjectConfigFile(
     });
     return { rulesMaxLines, checkedFiles, extraFixtures, extraPrechecks };
   }
+  lintRawJsonDuplicates(rawConfigText, relConfig, diagnostics);
 
   if (!isRecord(parsed)) {
     diagnostics.push({
@@ -950,6 +1028,7 @@ function diagnoseProjectDir(
   const configRes = checkProjectConfigFile(configPath, smallYouDir, projectRoot, diagnostics);
   checkedFiles += configRes.checkedFiles;
 
+  const projectDocs: PromptDocument[] = [];
   for (const name of PROJECT_REQUIRED_FILES) {
     const full = join(smallYouDir, name);
     const rel = relative(projectRoot, full) || name;
@@ -974,6 +1053,7 @@ function diagnoseProjectDir(
       continue;
     }
 
+    projectDocs.push({ name, file: rel, content });
     checkPlaceholders(content, rel, diagnostics);
 
     if (name === "RULES.md") {
@@ -1035,6 +1115,7 @@ function diagnoseProjectDir(
         message: "playbook.md is empty.",
       });
     } else {
+      projectDocs.push({ name: "playbook.md", file: rel, content });
       checkPlaceholders(content, rel, diagnostics);
       if (!/RULES\.md/.test(content) || !/scope\.md/.test(content)) {
         diagnostics.push({
@@ -1046,6 +1127,8 @@ function diagnoseProjectDir(
       }
     }
   }
+
+  lintRuleConflictsAndReachability({ docs: projectDocs }, diagnostics);
 
   // Check shell prechecks inside .small-you/ and any declared in small-you.json
   const checkedPrechecks = new Set<string>();
