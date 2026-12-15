@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { runBisectRunsCli } from "./bisect.ts";
 import { runCompareCli } from "./compare.ts";
 import { runDiffPromptsCli } from "./diff-prompts.ts";
 import { runDoctorCli } from "./doctor.ts";
@@ -29,6 +30,7 @@ export const CLI_USAGE = [
   "  small-you compare [options]          Compare saved JSONL runs or render scoreboards",
   "  small-you matrix [options]           Compare A/B prompt/system variants with per-trap deltas",
   "  small-you history [targets] [opts]   Analyze chronological pass-rate and trap-regression trends",
+  "  small-you bisect-runs [targets]      Pinpoint exact first run or SHA where metrics regressed",
   "  small-you stability [targets] [opts] Compute Wilson CIs and surface flaky traps across trials",
   "  small-you export [targets] [opts]    Export scored experiment results as RFC 4180 CSV or JSONL",
   "  small-you analyze-failures [opts]    Classify failed eval cases by root cause and cluster mistakes",
@@ -64,6 +66,8 @@ export async function runCli(argv: string[]): Promise<number> {
       return runMatrixCli(rest);
     case "history":
       return runHistoryCli(rest);
+    case "bisect-runs":
+      return runBisectRunsCli(rest);
     case "stability":
       return runStabilityCli(rest);
     case "export":

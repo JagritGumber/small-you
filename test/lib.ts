@@ -34,6 +34,7 @@ export type Run = {
   usage?: Usage;
   confidence?: number; // Decisions API only: its confidence in the pick
   recordedAt?: string;
+  commit?: string;
   variant?: string;
   seed?: number;
   raw: string;

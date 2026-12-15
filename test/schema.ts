@@ -498,6 +498,23 @@ export function normalizeRunRecord(
     }
   }
 
+  const rawCommit = raw.commit ?? raw.gitSha ?? raw.sha;
+  let commit: string | undefined;
+  if (rawCommit !== undefined && rawCommit !== null) {
+    if (typeof rawCommit !== "string" || !rawCommit.trim()) {
+      throw new Error(`${prefix}: invalid "commit" (expected non-empty string)`);
+    }
+    commit = rawCommit.trim();
+    if (raw.commit === undefined) {
+      migrated = true;
+      warnings.push({
+        line,
+        code: "LEGACY_FIELD_ALIAS",
+        message: `${prefix}: migrated legacy commit SHA field to "commit"`,
+      });
+    }
+  }
+
   let variant: string | undefined;
   if (raw.variant !== undefined && raw.variant !== null) {
     if (typeof raw.variant !== "string" || !raw.variant.trim()) {
@@ -531,6 +548,7 @@ export function normalizeRunRecord(
     ...(usageInfo.usage !== undefined ? { usage: usageInfo.usage } : {}),
     ...(confidence !== undefined ? { confidence } : {}),
     ...(recordedAt !== undefined ? { recordedAt } : {}),
+    ...(commit !== undefined ? { commit } : {}),
     ...(variant !== undefined ? { variant } : {}),
     ...(seed !== undefined ? { seed } : {}),
     raw: rawText,
