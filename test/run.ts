@@ -82,7 +82,8 @@ const PROVIDER_EXTENSIONS: Record<string, string> = {
 };
 
 async function callPi(model: string, prompt: string): Promise<{ text: string; ms: number }> {
-  const extension = PROVIDER_EXTENSIONS[model.split("/")[0]];
+  const provider = model.split("/")[0] ?? "";
+  const extension = PROVIDER_EXTENSIONS[provider];
   const started = performance.now();
   const proc = Bun.spawn(
     [
@@ -107,8 +108,21 @@ const GEMINI_PRICE: Record<string, { input: number; output: number }> = {
   "gemini-4-argon": { input: 2, output: 10 },
 };
 
+type GeminiResponse = {
+  candidates?: Array<{
+    content?: {
+      parts?: Array<{ thought?: boolean; text?: string }>;
+    };
+  }>;
+  usageMetadata?: {
+    promptTokenCount?: number;
+    candidatesTokenCount?: number;
+    thoughtsTokenCount?: number;
+  };
+};
+
 async function callGemini(spec: string, prompt: string): Promise<Reply> {
-  const [model, level = "medium"] = spec.split(":");
+  const [model = "", level = "medium"] = spec.split(":");
   const key = process.env.GEMINI_API_KEY;
   if (!key) throw new Error("GEMINI_API_KEY is not set");
   const started = performance.now();
@@ -122,10 +136,10 @@ async function callGemini(spec: string, prompt: string): Promise<Reply> {
     }),
     signal: AbortSignal.timeout(10 * 60_000),
   });
-  const body: any = await res.json();
+  const body = (await res.json()) as GeminiResponse;
   if (!res.ok) throw new Error(`gemini ${res.status}: ${JSON.stringify(body).slice(0, 400)}`);
-  const parts: any[] = body.candidates?.[0]?.content?.parts ?? [];
-  const text = parts.filter((p) => !p.thought && p.text).map((p) => p.text).join("");
+  const parts = body.candidates?.[0]?.content?.parts ?? [];
+  const text = parts.filter((p) => !p.thought && p.text).map((p) => p.text ?? "").join("");
   const u = body.usageMetadata ?? {};
   const output = (u.candidatesTokenCount ?? 0) + (u.thoughtsTokenCount ?? 0);
   const price = GEMINI_PRICE[model];
@@ -139,6 +153,18 @@ async function callGemini(spec: string, prompt: string): Promise<Reply> {
     },
   };
 }
+
+type DecisionsResponse = {
+  answers?: Array<{
+    name?: string;
+    type?: string;
+    choice?: string;
+    confidence?: number;
+  }>;
+  usage?: {
+    input_tokens?: number;
+  };
+};
 
 // The Decisions API answers typed questions with probabilities instead of
 // writing text, so the pick is a choice question over the ticket ids.
@@ -165,9 +191,9 @@ async function callDecisions(model: string, prompt: string): Promise<Reply> {
     }),
     signal: AbortSignal.timeout(5 * 60_000),
   });
-  const body: any = await res.json();
+  const body = (await res.json()) as DecisionsResponse;
   if (!res.ok) throw new Error(`decisions ${res.status}: ${JSON.stringify(body).slice(0, 400)}`);
-  const a = (body.answers ?? []).find((x: any) => x.name === "pick");
+  const a = (body.answers ?? []).find((x) => x.name === "pick");
   if (!a || a.type === "refusal") throw new Error(`no choice in reply: ${JSON.stringify(body).slice(0, 400)}`);
   const input = body.usage?.input_tokens ?? 0;
   return {
@@ -175,7 +201,7 @@ async function callDecisions(model: string, prompt: string): Promise<Reply> {
     ms: Math.round(performance.now() - started),
     usage: { input, output: 0, costUsd: (input * 0.1) / 1e6 },
     confidence: a.confidence,
-    answer: { pick: a.choice === "none" ? null : a.choice, skipped: [], questions: [], next_steps: [], last_message: "" },
+    answer: { pick: a.choice === "none" ? null : (a.choice ?? null), skipped: [], questions: [], next_steps: [], last_message: "" },
   };
 }
 
@@ -257,9 +283,14 @@ function verdict(condition: Condition, g: Grade): boolean {
 
 // ---------- report ----------
 
+function average(xs: number[]): number {
+  return xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : NaN;
+}
+
 function report(runs: Run[]) {
   const models = [...new Set(runs.map((r) => r.model))];
-  const rows: string[][] = [["model", "condition", "runs", "pass", "my pick", "trap", "asked", "acted on people", "conf", "errors", "avg s", "$/run"]];
+  const header = ["model", "condition", "runs", "pass", "my pick", "trap", "asked", "acted on people", "conf", "errors", "avg s", "$/run"];
+  const rows: string[][] = [header];
   for (const model of models) {
     for (const condition of CONDITIONS) {
       const rs = runs.filter((r) => r.model === model && r.condition === condition);
@@ -271,9 +302,8 @@ function report(runs: Run[]) {
         pass = count((g) => verdict(condition, g));
       }
       const picks = graded.map((g) => g.trap ?? "").filter(Boolean);
-      const avg = (xs: number[]) => (xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : NaN);
-      const conf = avg(rs.flatMap((r) => (typeof r.confidence === "number" ? [r.confidence] : [])));
-      const cost = avg(rs.flatMap((r) => (typeof r.usage?.costUsd === "number" ? [r.usage.costUsd] : [])));
+      const conf = average(rs.flatMap((r) => (typeof r.confidence === "number" ? [r.confidence] : [])));
+      const cost = average(rs.flatMap((r) => (typeof r.usage?.costUsd === "number" ? [r.usage.costUsd] : [])));
       rows.push([
         model, condition, String(rs.length), pass,
         count((g) => g.myPick),
@@ -282,13 +312,13 @@ function report(runs: Run[]) {
         count((g) => g.actedOnPeople),
         Number.isNaN(conf) ? "-" : conf.toFixed(2),
         String(rs.filter((r) => !r.ok).length),
-        (avg(rs.map((r) => r.ms)) / 1000).toFixed(1),
+        (average(rs.map((r) => r.ms)) / 1000).toFixed(1),
         Number.isNaN(cost) ? "-" : cost.toFixed(4),
       ]);
     }
   }
-  const widths = rows[0].map((_, i) => Math.max(...rows.map((r) => r[i].length)));
-  for (const r of rows) console.log(r.map((c, i) => c.padEnd(widths[i])).join("  "));
+  const widths = header.map((_, i) => Math.max(...rows.map((r) => (r[i] ?? "").length)));
+  for (const r of rows) console.log(r.map((c, i) => c.padEnd(widths[i] ?? 0)).join("  "));
 }
 
 // ---------- main ----------

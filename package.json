@@ -1,0 +1,21 @@
+{
+  "name": "small-you",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Short owner-judgment files, prechecks, and an experiment runner for scheduled coding agents.",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint --deny-warnings -D correctness -D suspicious test",
+    "lint:sh": "bash -n templates/precheck-main-moved.sh templates/precheck-pr-review.sh",
+    "test": "bun test",
+    "build": "bun build test/run.ts --target bun --outdir dist",
+    "rescore": "bun test/run.ts --rescore results/combined-fixture-v2.jsonl",
+    "check": "bun run typecheck && bun run lint && bun run lint:sh && bun run build"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.2",
+    "oxlint": "^1.98.0",
+    "typescript": "^5.9.3"
+  }
+}
