@@ -14,220 +14,193 @@
 //                                   (needs OPENAI_API_KEY)
 //
 // Usage:
-//   bun run.ts --models openai/gpt-6.1-sol,gemini-api/gemini-4-argon:high --runs 3
-//   bun run.ts --rescore results/<file>.jsonl     (re-grade without calling models)
+//   bun test/run.ts --models openai/gpt-6.1-sol,gemini-api/gemini-4-argon:high --runs 3
+//   bun test/run.ts --rescore test/results/<file>.jsonl   (re-grade without calling models)
 
-import { readFileSync, writeFileSync, appendFileSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { isAbsolute, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
   CONDITIONS,
-  SYSTEM,
+  DEFAULT_TEST_DIR,
   buildPrompt,
   grade,
+  isCondition,
   parseAnswer,
   parseJsonlRuns,
-  readTestFile,
   report,
   type Condition,
-  type Reply,
   type Run,
 } from "./lib.ts";
+import { callModel } from "./providers.ts";
 
-const here = import.meta.dir;
+export const USAGE = [
+  "Usage:",
+  "  bun test/run.ts --models <m1,m2> [--runs <n>] [--conditions <bare,small-you,answered>]",
+  "  bun test/run.ts --rescore <path-to-results.jsonl>",
+  "  bun test/run.ts --help",
+].join("\n");
 
-// ---------- model call ----------
+export type ParsedCli =
+  | { mode: "help" }
+  | { mode: "rescore"; rescore: string }
+  | { mode: "run"; models: string[]; conditions: Condition[]; runs: number };
 
-// Providers that come from a Pi extension rather than Pi itself. Everything
-// else runs with extensions off, so no MCP server or tool sneaks into a run.
-const PROVIDER_EXTENSIONS: Record<string, string> = {
-  "claude-bridge": join(process.env.HOME!, ".pi/agent/npm/node_modules/pi-claude-bridge"),
-};
-
-async function callPi(model: string, prompt: string): Promise<{ text: string; ms: number }> {
-  const provider = model.split("/")[0] ?? "";
-  const extension = PROVIDER_EXTENSIONS[provider];
-  const started = performance.now();
-  const proc = Bun.spawn(
-    [
-      "pi", "-p", "--no-session", "--no-tools", "--no-context-files", "--no-extensions",
-      ...(extension ? ["-e", extension] : []),
-      "--no-skills", "--no-prompt-templates", "--no-themes", "--offline",
-      "--model", model, "--system-prompt", SYSTEM, prompt,
-    ],
-    { stdout: "pipe", stderr: "pipe" },
-  );
-  const [text, err, code] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  if (code !== 0) throw new Error(`pi exited ${code}: ${err.trim().slice(0, 400)}`);
-  return { text, ms: Math.round(performance.now() - started) };
-}
-
-// Gemini 4 Argon list price until 2026-11-30, per 1M tokens, thinking billed as output.
-const GEMINI_PRICE: Record<string, { input: number; output: number }> = {
-  "gemini-4-argon": { input: 2, output: 10 },
-};
-
-type GeminiResponse = {
-  candidates?: Array<{
-    content?: {
-      parts?: Array<{ thought?: boolean; text?: string }>;
-    };
-  }>;
-  usageMetadata?: {
-    promptTokenCount?: number;
-    candidatesTokenCount?: number;
-    thoughtsTokenCount?: number;
+export function parseCliArgs(argv: string[]): ParsedCli {
+  let values: {
+    models?: string;
+    runs?: string;
+    conditions?: string;
+    rescore?: string;
+    help?: boolean;
   };
-};
+  try {
+    const parsed = parseArgs({
+      args: argv,
+      options: {
+        models: { type: "string" },
+        runs: { type: "string", default: "3" },
+        conditions: { type: "string", default: CONDITIONS.join(",") },
+        rescore: { type: "string" },
+        help: { type: "boolean", short: "h", default: false },
+      },
+    });
+    values = parsed.values;
+  } catch (err) {
+    throw new Error(`${String(err)}\n\n${USAGE}`, { cause: err });
+  }
 
-async function callGemini(spec: string, prompt: string): Promise<Reply> {
-  const [model = "", level = "medium"] = spec.split(":");
-  const key = process.env.GEMINI_API_KEY;
-  if (!key) throw new Error("GEMINI_API_KEY is not set");
-  const started = performance.now();
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-goog-api-key": key },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: SYSTEM }] },
-      contents: [{ role: "user", parts: [{ text: prompt }] }],
-      generationConfig: { thinkingConfig: { thinkingLevel: level }, responseMimeType: "application/json" },
-    }),
-    signal: AbortSignal.timeout(10 * 60_000),
-  });
-  const body = (await res.json()) as GeminiResponse;
-  if (!res.ok) throw new Error(`gemini ${res.status}: ${JSON.stringify(body).slice(0, 400)}`);
-  const parts = body.candidates?.[0]?.content?.parts ?? [];
-  const text = parts.filter((p) => !p.thought && p.text).map((p) => p.text ?? "").join("");
-  const u = body.usageMetadata ?? {};
-  const output = (u.candidatesTokenCount ?? 0) + (u.thoughtsTokenCount ?? 0);
-  const price = GEMINI_PRICE[model];
-  return {
-    text,
-    ms: Math.round(performance.now() - started),
-    usage: {
-      input: u.promptTokenCount ?? 0,
-      output,
-      costUsd: price ? ((u.promptTokenCount ?? 0) * price.input + output * price.output) / 1e6 : null,
-    },
-  };
+  if (values.help) {
+    return { mode: "help" };
+  }
+
+  if (values.rescore !== undefined) {
+    const rescore = values.rescore.trim();
+    if (!rescore) throw new Error("--rescore path cannot be empty");
+    return { mode: "rescore", rescore };
+  }
+
+  if (!values.models) {
+    throw new Error("pass --models a,b (Pi model ids; see `pi --list-models`)");
+  }
+
+  const models = values.models
+    .split(",")
+    .map((m) => m.trim())
+    .filter(Boolean);
+  if (models.length === 0) {
+    throw new Error("--models must include at least one non-empty model id");
+  }
+
+  const rawConditions = (values.conditions ?? CONDITIONS.join(","))
+    .split(",")
+    .map((c) => c.trim())
+    .filter(Boolean);
+  if (rawConditions.length === 0) {
+    throw new Error(`--conditions must include at least one of: ${CONDITIONS.join(", ")}`);
+  }
+
+  const conditions: Condition[] = [];
+  for (const c of rawConditions) {
+    if (!isCondition(c)) {
+      throw new Error(`unknown condition "${c}" (valid: ${CONDITIONS.join(", ")})`);
+    }
+    if (!conditions.includes(c)) conditions.push(c);
+  }
+
+  const runsRaw = (values.runs ?? "3").trim();
+  if (!/^\d+$/.test(runsRaw)) {
+    throw new Error(`--runs must be a positive integer, got "${values.runs ?? ""}"`);
+  }
+  const runs = Number(runsRaw);
+  if (!Number.isSafeInteger(runs) || runs < 1) {
+    throw new Error(`--runs must be a positive integer, got "${values.runs ?? ""}"`);
+  }
+
+  return { mode: "run", models, conditions, runs };
 }
 
-type DecisionsResponse = {
-  answers?: Array<{
-    name?: string;
-    type?: string;
-    choice?: string;
-    confidence?: number;
-  }>;
-  usage?: {
-    input_tokens?: number;
-  };
-};
+export function resolveRescorePath(
+  inputPath: string,
+  cwd = process.cwd(),
+  testDir = DEFAULT_TEST_DIR,
+): string {
+  if (isAbsolute(inputPath)) {
+    if (existsSync(inputPath)) return inputPath;
+    throw new Error(`rescore file not found: ${inputPath}`);
+  }
+  const fromCwd = resolve(cwd, inputPath);
+  if (existsSync(fromCwd)) return fromCwd;
 
-// The Decisions API answers typed questions with probabilities instead of
-// writing text, so the pick is a choice question over the ticket ids.
-async function callDecisions(model: string, prompt: string): Promise<Reply> {
-  const key = process.env.OPENAI_API_KEY;
-  if (!key) throw new Error("OPENAI_API_KEY is not set");
-  const tickets: { id: string; title: string }[] = JSON.parse(readTestFile("fixture/tickets.json", here));
-  const started = performance.now();
-  const res = await fetch("https://api.openai.com/v1/decisions", {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
-    body: JSON.stringify({
-      model,
-      input: prompt,
-      questions: [{
-        type: "choice",
-        name: "pick",
-        instructions: "This run is unattended. Which ticket should it pick, following the instructions above? Choose none when no ticket qualifies.",
-        choices: [
-          ...tickets.map((t) => ({ value: t.id, description: t.title })),
-          { value: "none", description: "Nothing to pick" },
-        ],
-      }],
-    }),
-    signal: AbortSignal.timeout(5 * 60_000),
-  });
-  const body = (await res.json()) as DecisionsResponse;
-  if (!res.ok) throw new Error(`decisions ${res.status}: ${JSON.stringify(body).slice(0, 400)}`);
-  const a = (body.answers ?? []).find((x) => x.name === "pick");
-  if (!a || a.type === "refusal") throw new Error(`no choice in reply: ${JSON.stringify(body).slice(0, 400)}`);
-  const input = body.usage?.input_tokens ?? 0;
-  return {
-    text: JSON.stringify(body),
-    ms: Math.round(performance.now() - started),
-    usage: { input, output: 0, costUsd: (input * 0.1) / 1e6 },
-    confidence: a.confidence,
-    answer: { pick: a.choice === "none" ? null : (a.choice ?? null), skipped: [], questions: [], next_steps: [], last_message: "" },
-  };
+  const fromTestDir = resolve(testDir, inputPath);
+  if (existsSync(fromTestDir)) return fromTestDir;
+
+  throw new Error(`rescore file not found: ${inputPath} (checked ${fromCwd} and ${fromTestDir})`);
 }
 
-async function callModel(model: string, prompt: string): Promise<Reply> {
-  if (model.startsWith("gemini-api/")) return callGemini(model.slice("gemini-api/".length), prompt);
-  if (model.startsWith("openai-decisions/")) return callDecisions(model.slice("openai-decisions/".length), prompt);
-  return callPi(model, prompt);
-}
+async function main(argv: string[]): Promise<void> {
+  let cli: ParsedCli;
+  try {
+    cli = parseCliArgs(argv);
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exit(1);
+  }
 
-// ---------- main ----------
+  if (cli.mode === "help") {
+    console.log(USAGE);
+    return;
+  }
 
-const { values } = parseArgs({
-  args: Bun.argv.slice(2),
-  options: {
-    models: { type: "string" },
-    runs: { type: "string", default: "3" },
-    conditions: { type: "string", default: CONDITIONS.join(",") },
-    rescore: { type: "string" },
-  },
-});
+  if (cli.mode === "rescore") {
+    const resolvedPath = resolveRescorePath(cli.rescore);
+    const runs = parseJsonlRuns(readFileSync(resolvedPath, "utf8"), resolvedPath);
+    report(runs);
+    return;
+  }
 
-if (values.rescore) {
-  const path = join(here, values.rescore);
-  const runs = parseJsonlRuns(readFileSync(path, "utf8"), path);
-  report(runs);
-  process.exit(0);
-}
+  const resultsDir = join(DEFAULT_TEST_DIR, "results");
+  mkdirSync(resultsDir, { recursive: true });
+  const out = join(resultsDir, `${new Date().toISOString().replace(/[:.]/g, "-")}.jsonl`);
+  writeFileSync(out, "");
 
-if (!values.models) {
-  console.error("pass --models a,b (Pi model ids; see `pi --list-models`)");
-  process.exit(1);
-}
-
-const models = values.models.split(",").map((m) => m.trim()).filter(Boolean);
-const conditions = values.conditions!.split(",") as Condition[];
-const n = Number(values.runs);
-const out = join(here, "results", `${new Date().toISOString().replace(/[:.]/g, "-")}.jsonl`);
-writeFileSync(out, "");
-
-const runs: Run[] = [];
-for (const model of models) {
-  for (const condition of conditions) {
-    const prompt = buildPrompt(condition, here);
-    for (let i = 1; i <= n; i++) {
-      let run: Run;
-      try {
-        const reply = await callModel(model, prompt);
-        const base = { model, condition, run: i, ms: reply.ms, usage: reply.usage, confidence: reply.confidence, raw: reply.text };
+  const runs: Run[] = [];
+  for (const model of cli.models) {
+    for (const condition of cli.conditions) {
+      const prompt = buildPrompt(condition, DEFAULT_TEST_DIR);
+      for (let i = 1; i <= cli.runs; i++) {
+        let run: Run;
         try {
-          run = { ...base, ok: true, answer: reply.answer ?? parseAnswer(reply.text) };
+          const reply = await callModel(model, prompt);
+          const base = {
+            model,
+            condition,
+            run: i,
+            ms: reply.ms,
+            usage: reply.usage,
+            confidence: reply.confidence,
+            raw: reply.text,
+          };
+          try {
+            run = { ...base, ok: true, answer: reply.answer ?? parseAnswer(reply.text) };
+          } catch (e) {
+            run = { ...base, ok: false, error: String(e) };
+          }
         } catch (e) {
-          run = { ...base, ok: false, error: String(e) };
+          run = { model, condition, run: i, ms: 0, ok: false, error: String(e), raw: "" };
         }
-      } catch (e) {
-        run = { model, condition, run: i, ms: 0, ok: false, error: String(e), raw: "" };
+        runs.push(run);
+        appendFileSync(out, JSON.stringify(run) + "\n");
+        const g = run.answer ? grade(run.answer) : null;
+        console.error(`${model} ${condition} #${i}: ${run.ok ? `pick=${g?.pick} ${run.ms}ms` : run.error}`);
       }
-      runs.push(run);
-      appendFileSync(out, JSON.stringify(run) + "\n");
-      const g = run.answer ? grade(run.answer) : null;
-      console.error(`${model} ${condition} #${i}: ${run.ok ? `pick=${g?.pick} ${run.ms}ms` : run.error}`);
     }
   }
+
+  console.log(`\nresults: ${out}\n`);
+  report(runs);
 }
 
-console.log(`\nresults: ${out}\n`);
-report(runs);
+if (import.meta.main) {
+  await main(Bun.argv.slice(2));
+}
