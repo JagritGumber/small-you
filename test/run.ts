@@ -167,7 +167,7 @@ export function resolveRescorePath(
   throw new Error(`rescore file not found: ${inputPath} (checked ${fromCwd} and ${fromTestDir})`);
 }
 
-async function main(argv: string[]): Promise<void> {
+export async function runMain(argv: string[]): Promise<void> {
   let cli: ParsedCli;
   try {
     cli = parseCliArgs(argv);
@@ -274,5 +274,5 @@ async function main(argv: string[]): Promise<void> {
 }
 
 if (import.meta.main) {
-  await main(Bun.argv.slice(2));
+  await runMain(Bun.argv.slice(2));
 }

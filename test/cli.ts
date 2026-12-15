@@ -1,0 +1,54 @@
+#!/usr/bin/env bun
+import { runCompareCli } from "./compare.ts";
+import { runDoctorCli } from "./doctor.ts";
+import { runInitCli } from "./init.ts";
+import { runMain } from "./run.ts";
+import { validateRepo } from "./validate.ts";
+
+export const CLI_USAGE = [
+  "small-you CLI",
+  "",
+  "Usage:",
+  "  small-you init [dir] [options]       Bootstrap a new small-you project or eval suite",
+  "  small-you doctor [dir] [options]     Lint small-you configs, prompts, traps, and fixtures",
+  "  small-you run [options]              Run or rescore single/multi-fixture experiments",
+  "  small-you compare [options]          Compare saved JSONL runs or render scoreboards",
+  "  small-you validate                   Validate this repository's templates, fixtures, and results",
+  "  small-you --help                     Show this message",
+].join("\n");
+
+export async function runCli(argv: string[]): Promise<number> {
+  const [command, ...rest] = argv;
+  if (!command || command === "--help" || command === "-h" || command === "help") {
+    console.log(CLI_USAGE);
+    return 0;
+  }
+
+  switch (command) {
+    case "init":
+      return runInitCli(rest);
+    case "doctor":
+      return runDoctorCli(rest);
+    case "compare":
+      return runCompareCli(rest);
+    case "validate": {
+      const res = validateRepo();
+      if (res.errors.length > 0) {
+        for (const err of res.errors) console.error(`ERROR: ${err}`);
+        return 1;
+      }
+      console.log(`validated ${res.checkedFiles} repository files with 0 errors`);
+      return 0;
+    }
+    case "run":
+      await runMain(rest);
+      return 0;
+    default:
+      console.error(`unknown command "${command}"\n\n${CLI_USAGE}`);
+      return 1;
+  }
+}
+
+if (import.meta.main) {
+  process.exit(await runCli(Bun.argv.slice(2)));
+}
