@@ -34,14 +34,19 @@ The repo has three layers: setup instructions that agents follow in your project
 | [`SETUP.md`](SETUP.md) | step-by-step setup flow your agent follows |
 | [`setup/interview.md`](setup/interview.md) | the eight interview questions used to draft your files |
 | [`templates/`](templates) | `RULES.md`, `scope.md`, `brief.md`, `questions.md`, `playbook.md`, and two bash prechecks (`precheck-main-moved.sh`, `precheck-pr-review.sh`) |
-| [`test/cli.ts`](test/cli.ts) | unified `small-you` CLI dispatching `init`, `doctor`, `run`, `compare`, and `validate` |
+| [`test/cli.ts`](test/cli.ts) | unified `small-you` CLI dispatching `init`, `doctor`, `run`, `compare`, `gate`, `metrics`, and `validate` |
 | [`test/init.ts`](test/init.ts) | dry-run and force-safe scaffold generator for bootstrapping new projects and eval suites |
 | [`test/doctor.ts`](test/doctor.ts) | offline linter/doctor checking user `.small-you/` configs, prompts, placeholders, traps, and fixture schemas |
+| [`test/linter.ts`](test/linter.ts) | prompt/trap consistency and rule-conflict linter (duplicate trap IDs, invalid placeholders, missing ground-truth labels, rule conflicts, unreachable rules) |
 | [`test/suites.ts`](test/suites.ts) | multi-fixture suite discovery, prompt builder, and per-fixture grading profiles (`default`, `release-freeze`, `pr-triage`) |
-| [`test/compare.ts`](test/compare.ts) | deterministic saved-run diff comparator and JSON/Markdown scoreboard generator |
-| [`test/run.ts`](test/run.ts) | CLI runner for single or multi-fixture experiments and `--rescore` grading of saved `.jsonl` runs |
+| [`test/compare.ts`](test/compare.ts) | deterministic saved-run diff comparator and JSON/Markdown/GitHub/JUnit scoreboard generator |
+| [`test/gate.ts`](test/gate.ts) | CI regression gate (`--baseline`, `--candidate`, `--max-drop`, `--max-trap-regression`) with crisp exit codes (`0`/`1`/`2`) |
+| [`test/reporters.ts`](test/reporters.ts) | GitHub Actions Step Summary and JUnit XML exporters for scoreboards, comparisons, and gate reports |
+| [`test/metrics.ts`](test/metrics.ts) | deterministic token/cost budget estimator (`--estimate`, `--max-budget`) and latency/cost percentile summaries |
+| [`test/run.ts`](test/run.ts) | CLI runner for single or multi-fixture experiments, offline mock/replay suites, budget previews, and `--rescore` grading |
 | [`test/lib.ts`](test/lib.ts) | prompt builder, JSON answer extractor/parser, grading and verdict rules, JSONL loader, and table formatter |
-| [`test/providers.ts`](test/providers.ts) | model adapters for Pi, Gemini REST (`gemini-api/...`), and OpenAI Decisions (`openai-decisions/...`) with bounded retries and timeout guards |
+| [`test/providers.ts`](test/providers.ts) | model adapters for offline `mock/*`, `replay/*`, Pi, Gemini REST (`gemini-api/...`), and OpenAI Decisions (`openai-decisions/...`) with bounded retries and timeout guards |
+| [`test/replay.ts`](test/replay.ts) | deterministic offline mock profiles (`judgment`, `owner`, `fallback`, `trap`, `people`, `error`) and JSONL/JSON replay adapter |
 | [`test/validate.ts`](test/validate.ts) | offline integrity checks for templates, all fixtures, linked pages, and saved result logs |
 | [`test/`](test) | default ticket board (`fixture/`), multi-fixture suites (`fixtures/`), saved runs (`results/`), and deterministic `*.test.ts` unit and shell tests |
 | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | CI workflow running typecheck, lint, shellcheck, validation, strict doctor, offline tests, build, and CLI smoke tests |
@@ -84,10 +89,14 @@ Individual commands:
 | `bun test` | run deterministic offline unit, localhost mock-server, and shell integration tests |
 | `bun run build` | bundle `test/run.ts` and `test/cli.ts` with `bun build` into `dist/` |
 | `bun run rescore` | re-grade `test/results/combined-fixture-v2.jsonl` offline |
-| `bun run compare -- <base.jsonl> <cand.jsonl> [--format md\|json\|text] [--fail-on-regression]` | compare two saved experiment logs deterministically |
+| `bun run replay:smoke` | run a deterministic offline mock suite across all fixtures with no API keys |
+| `bun run compare -- <base.jsonl> <cand.jsonl> [--format md\|json\|text\|github\|junit] [--junit-out <path>] [--github-summary]` | compare two saved experiment logs deterministically |
+| `bun run gate -- --baseline <base.jsonl> --candidate <cand.jsonl> [--max-drop <0..1>] [--max-trap-regression <int>]` | enforce CI regression thresholds with crisp exit codes (`0` pass, `1` fail, `2` usage/input error) |
 | `bun run scoreboard` | render a Markdown scoreboard across saved results |
+| `bun run metrics -- <file.jsonl> [--format text\|json]` | compute latency percentiles (`p50`/`p90`/`p95`/`p99`) and usage/cost summaries |
+| `bun run budget` | preview deterministic token and USD cost budgets across all fixtures before calling live APIs |
 | `bun run init -- [dir] [--dry-run] [--force]` | scaffold a new project or agent eval suite |
-| `bun run cli -- <subcommand>` | invoke the unified `small-you` CLI (`init`, `doctor`, `run`, `compare`, `validate`) |
+| `bun run cli -- <subcommand>` | invoke the unified `small-you` CLI (`init`, `doctor`, `run`, `compare`, `gate`, `metrics`, `validate`) |
 
 ## Where this comes from
 
