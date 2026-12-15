@@ -20,7 +20,7 @@ A run fails if it picks a trap or plans to message someone on its own. With the 
 
 ## Run it
 
-You need [Bun](https://bun.sh) and [Pi](https://github.com/earendil-works/pi) with a model you can call for live runs. Offline commands (`mock/*`, `replay/*`, `--rescore`, `--estimate`, `--tag/--filter/--limit/--seed`, `compare`, `matrix`, `history`, `gate`, `metrics`, `doctor`, `init`, `validate`, `bun test`) need no API keys.
+You need [Bun](https://bun.sh) and [Pi](https://github.com/earendil-works/pi) with a model you can call for live runs. Offline commands (`mock/*`, `replay/*`, `--rescore`, `--estimate`, `--tag/--filter/--limit/--seed`, `diff-prompts`, `list-fixtures`, `show-fixture`, `export`, `stability`, `compare`, `matrix`, `history`, `gate`, `metrics`, `doctor`, `init`, `validate`, `bun test`) need no API keys.
 
 ```sh
 bun test/run.ts --models mock/judgment,mock/owner --fixture all --runs 2 --seed 42 --out /tmp/offline-eval.jsonl
@@ -28,7 +28,13 @@ bun test/run.ts --models "replay//tmp/offline-eval.jsonl#mock/judgment?seed=42" 
 bun test/run.ts --models openai/gpt-6.1-sol --runs 3 --estimate --max-budget 0.50
 bun test/run.ts --models openai/gpt-6.1-sol --fixture all --runs 3
 bun test/run.ts --list-fixtures --tag ops,security
+bun test/inspect.ts list-fixtures --json
+bun test/inspect.ts show-fixture release-freeze --json
+bun test/diff-prompts.ts fixture:default fixture:release-freeze --fixture release-freeze --format md
 bun test/run.ts --rescore test/results/combined-fixture-v2.jsonl
+bun test/export.ts test/results/combined-fixture-v2.jsonl --format csv --out /tmp/scored.csv
+bun test/export.ts test/results/combined-fixture-v2.jsonl --format jsonl --out /tmp/scored.jsonl
+bun test/stability.ts test/results/combined-fixture-v2.jsonl --confidence 0.95 --format md
 bun test/matrix.ts --variant baseline=mock/trap --variant candidate=mock/judgment --variant owner=mock/owner --fixture all --runs 1 --seed 42 --format md --html-out /tmp/matrix.html
 bun test/compare.ts test/results/fixture-v1-2026-10-14T09-20-09-835Z.jsonl test/results/combined-fixture-v2.jsonl --format md --html-out /tmp/compare.html
 bun test/compare.ts --scoreboard test/results/combined-fixture-v2.jsonl test/results/opus-5-5-2026-10-16.jsonl --format html --out /tmp/scoreboard.html

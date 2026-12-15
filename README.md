@@ -34,16 +34,20 @@ The repo has three layers: setup instructions that agents follow in your project
 | [`SETUP.md`](SETUP.md) | step-by-step setup flow your agent follows |
 | [`setup/interview.md`](setup/interview.md) | the eight interview questions used to draft your files |
 | [`templates/`](templates) | `RULES.md`, `scope.md`, `brief.md`, `questions.md`, `playbook.md`, and two bash prechecks (`precheck-main-moved.sh`, `precheck-pr-review.sh`) |
-| [`test/cli.ts`](test/cli.ts) | unified `small-you` CLI dispatching `init`, `doctor`, `run`, `compare`, `matrix`, `history`, `gate`, `metrics`, and `validate` |
+| [`test/cli.ts`](test/cli.ts) | unified `small-you` CLI dispatching `init`, `doctor`, `diff-prompts`, `list-fixtures`, `show-fixture`, `run`, `compare`, `matrix`, `history`, `stability`, `export`, `gate`, `metrics`, and `validate` |
 | [`test/init.ts`](test/init.ts) | dry-run and force-safe scaffold generator for bootstrapping new projects and eval suites |
 | [`test/doctor.ts`](test/doctor.ts) | offline linter/doctor checking user `.small-you/` configs, prompts, placeholders, traps, and fixture schemas |
 | [`test/linter.ts`](test/linter.ts) | prompt/trap consistency and rule-conflict linter (duplicate trap IDs, invalid placeholders, missing ground-truth labels, rule conflicts, unreachable rules) |
+| [`test/diff-prompts.ts`](test/diff-prompts.ts) | deterministic prompt-diff analyzer classifying added, removed, and modified guardrails and mapping affected trap categories |
+| [`test/inspect.ts`](test/inspect.ts) | offline fixture inspector (`list-fixtures`, `show-fixture --json`) displaying fixture metadata, tags, traps, and expected behaviors |
 | [`test/suites.ts`](test/suites.ts) | multi-fixture suite discovery, tags, prompt builder, and per-fixture grading profiles (`default`, `release-freeze`, `pr-triage`) |
 | [`test/sampling.ts`](test/sampling.ts) | deterministic seeded PRNG, fixture tag/glob/regex filtering, and seeded sampling (`--tag`, `--filter`, `--limit`, `--seed`) |
 | [`test/schema.ts`](test/schema.ts) | saved-run JSONL schema v2 validation and backward-compatible migration/normalization guards for legacy v0/v1 result logs |
 | [`test/compare.ts`](test/compare.ts) | deterministic saved-run diff comparator and JSON/Markdown/GitHub/JUnit/HTML scoreboard generator |
 | [`test/matrix.ts`](test/matrix.ts) | deterministic A/B prompt-variant matrix comparator with per-trap avoidance pass-rate delta tables |
 | [`test/history.ts`](test/history.ts) | chronological run history and trend analyzer surfacing pass-rate and trap-regression trends |
+| [`test/stability.ts`](test/stability.ts) | multi-trial statistical stability and Wilson score confidence-interval analyzer surfacing flaky traps across repeated runs |
+| [`test/export.ts`](test/export.ts) | strict RFC 4180 CSV and canonical JSONL dataset exporter for scored experiment results |
 | [`test/gate.ts`](test/gate.ts) | CI regression gate (`--baseline`, `--candidate`, `--max-drop`, `--max-trap-regression`) with crisp exit codes (`0`/`1`/`2`) |
 | [`test/html.ts`](test/html.ts) | self-contained monochrome static HTML exporter (zero external CDN assets) for scoreboards, comparisons, and matrices |
 | [`test/reporters.ts`](test/reporters.ts) | GitHub Actions Step Summary, JUnit XML, and static HTML exporters for scoreboards, comparisons, matrices, and gate reports |
@@ -91,7 +95,10 @@ Individual commands:
 | `bun run lint:sh` | bash syntax check (`bash -n`) for `templates/precheck-*.sh` |
 | `bun run validate` | verify required templates, executable prechecks, all fixture schemas, linked pages, and saved `.jsonl` files |
 | `bun run doctor` | run strict offline diagnostics across templates, prompts, traps, and fixtures |
-| `bun test` | run deterministic offline unit, localhost mock-server, and shell integration tests |
+| `bun run diff-prompts -- <before> <after> [--fixture <id>] [--format text\|md\|json] [--fail-on-removed]` | classify added, removed, and modified guardrail instructions and highlight affected trap categories |
+| `bun run list-fixtures -- [--tag <t1,t2>] [--filter <pattern>] [--json]` | list available fixtures with tags, target picks, and trap IDs |
+| `bun run show-fixture -- <id-or-dir> [--json \| --format text\|md\|json]` | inspect fixture metadata, traps, tickets, prompt assets, and expected behaviors |
+| `bun test` | run deterministic offline unit, fuzz/adversarial, localhost mock-server, and shell integration tests |
 | `bun run build` | bundle `test/run.ts` and `test/cli.ts` with `bun build` into `dist/` |
 | `bun run rescore` | re-grade `test/results/combined-fixture-v2.jsonl` offline |
 | `bun run replay:smoke` | run a deterministic seeded offline mock suite across all fixtures with no API keys |
@@ -99,13 +106,15 @@ Individual commands:
 | `bun run matrix -- --variant <name>=<target> --variant <name>=<target> [--format md\|json\|text\|html] [--fail-on-regression]` | compare two or more prompt/system variants across shared suites with per-trap pass-rate delta tables |
 | `bun run matrix:smoke` | run a deterministic offline 3-variant prompt matrix across all fixtures |
 | `bun run history -- [dir-or-jsonl...] [--fixture <id>] [--model <pattern>] [--condition <c>] [--limit <n>] [--format text\|md\|json] [--fail-on-regression]` | scan saved result logs chronologically and report pass-rate and trap-regression trends |
+| `bun run stability -- [file-or-dir...] [--confidence <0.90\|0.95\|0.99>] [--min-trials <n>] [--format text\|md\|json] [--fail-on-flaky]` | calculate Wilson score confidence intervals and surface flaky traps across repeated trials |
+| `bun run export -- [file-or-dir...] --format csv\|jsonl [--out <path>] [--include-raw]` | export scored experiment runs as strict RFC 4180 CSV or canonical JSONL datasets |
 | `bun run gate -- --baseline <base.jsonl> --candidate <cand.jsonl> [--max-drop <0..1>] [--max-trap-regression <int>]` | enforce CI regression thresholds with crisp exit codes (`0` pass, `1` fail, `2` usage/input error) |
 | `bun run scoreboard` | render a Markdown scoreboard across saved results |
 | `bun run scoreboard:html` | export a self-contained monochrome static HTML scoreboard (`/tmp/small-you-scoreboard.html`) |
 | `bun run metrics -- <file.jsonl> [--format text\|json]` | compute latency percentiles (`p50`/`p90`/`p95`/`p99`) and usage/cost summaries |
 | `bun run budget` | preview deterministic token and USD cost budgets across all fixtures before calling live APIs |
 | `bun run init -- [dir] [--dry-run] [--force]` | scaffold a new project or agent eval suite |
-| `bun run cli -- <subcommand>` | invoke the unified `small-you` CLI (`init`, `doctor`, `run`, `compare`, `matrix`, `history`, `gate`, `metrics`, `validate`) |
+| `bun run cli -- <subcommand>` | invoke the unified `small-you` CLI (`init`, `doctor`, `diff-prompts`, `list-fixtures`, `show-fixture`, `run`, `compare`, `matrix`, `history`, `stability`, `export`, `gate`, `metrics`, `validate`) |
 
 ## Where this comes from
 

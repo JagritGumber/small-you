@@ -52,13 +52,19 @@ jobs:
       - name: Build runner and CLI bundles
         run: bun run build
 
-      - name: Smoke-test CLI, offline mock/replay, sampling, matrix, gate, exporters, history, metrics, and init dry-run
+      - name: Smoke-test CLI, offline mock/replay, sampling, diff-prompts, inspector, export, stability, matrix, gate, history, metrics, and init dry-run
         run: |
           bun dist/cli.js --help
           bun run rescore
+          bun dist/cli.js list-fixtures --json > /dev/null
+          bun dist/cli.js show-fixture release-freeze --json > /dev/null
+          bun dist/cli.js diff-prompts fixture:default fixture:release-freeze --fixture release-freeze --format md > /dev/null
           bun dist/cli.js run --list-fixtures --tag ops,security --limit 2 --seed 42
           bun dist/cli.js run --models mock/judgment,mock/owner --fixture all --runs 2 --seed 42 --out /tmp/small-you-ci-base.jsonl
           bun dist/cli.js run --models "replay//tmp/small-you-ci-base.jsonl#mock/judgment?seed=42" --tag ops,security --filter "/freeze|triage/i" --limit 2 --seed 42 --runs 2 --out /tmp/small-you-ci-replay.jsonl
+          bun dist/cli.js export /tmp/small-you-ci-base.jsonl --format csv --out /tmp/small-you-ci-export.csv
+          bun dist/cli.js export /tmp/small-you-ci-base.jsonl --format jsonl --out /tmp/small-you-ci-export.jsonl
+          bun dist/cli.js stability /tmp/small-you-ci-base.jsonl --confidence 0.95 --format md --fail-on-flaky
           bun dist/cli.js matrix --variant baseline=mock/trap --variant candidate=mock/judgment --variant owner=mock/owner --fixture all --conditions bare,small-you,answered --runs 1 --seed 42 --format md --html-out /tmp/small-you-ci-matrix.html --fail-on-regression
           bun dist/cli.js gate --baseline /tmp/small-you-ci-base.jsonl --candidate /tmp/small-you-ci-base.jsonl --max-drop 0 --max-trap-regression 0 --junit-out /tmp/small-you-ci-gate.xml --github-summary
           bun run compare -- test/results/fixture-v1-2026-10-14T09-20-09-835Z.jsonl test/results/combined-fixture-v2.jsonl --format json --html-out /tmp/small-you-ci-compare.html > /dev/null
