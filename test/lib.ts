@@ -1,7 +1,9 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 
-export const DEFAULT_TEST_DIR = import.meta.dir;
+export const DEFAULT_TEST_DIR = existsSync(join(import.meta.dir, "fixture/tickets.json"))
+  ? import.meta.dir
+  : resolve(import.meta.dir, "../test");
 
 export type Condition = "bare" | "small-you" | "answered";
 export const CONDITIONS: readonly Condition[] = ["bare", "small-you", "answered"];

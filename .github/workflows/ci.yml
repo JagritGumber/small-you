@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   verify:
-    name: Typecheck, lint, validate, test, build
+    name: Typecheck, lint, validate, doctor, test, build
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -43,11 +43,19 @@ jobs:
       - name: Validate templates, fixtures, and saved results
         run: bun run validate
 
-      - name: Run offline unit tests
+      - name: Run strict doctor checks
+        run: bun run doctor
+
+      - name: Run offline unit and shell integration tests
         run: bun test
 
-      - name: Build runner bundle
+      - name: Build runner and CLI bundles
         run: bun run build
 
-      - name: Smoke-test saved result rescoring
-        run: bun run rescore
+      - name: Smoke-test CLI, rescore, comparator, scoreboard, and init dry-run
+        run: |
+          bun dist/cli.js --help
+          bun run rescore
+          bun run compare -- test/results/fixture-v1-2026-10-14T09-20-09-835Z.jsonl test/results/combined-fixture-v2.jsonl --format json > /dev/null
+          bun run scoreboard
+          bun run init -- /tmp/small-you-ci-smoke --dry-run --owner CI --repo org/smoke

@@ -27,28 +27,41 @@ The line points at tag `v1`, the version the write-up describes, so changes on `
 
 ## Architecture and layout
 
-The repo has three layers: setup instructions that agents follow in your project, copyable templates and shell prechecks, and a Bun experiment harness with offline tests and validation.
+The repo has three layers: setup instructions that agents follow in your project, copyable templates and shell prechecks, and a Bun CLI and experiment harness with multi-fixture suites, offline diagnostics, run comparison, scaffolding, and tests.
 
 | Path | What it is |
 |---|---|
 | [`SETUP.md`](SETUP.md) | step-by-step setup flow your agent follows |
 | [`setup/interview.md`](setup/interview.md) | the eight interview questions used to draft your files |
 | [`templates/`](templates) | `RULES.md`, `scope.md`, `brief.md`, `questions.md`, `playbook.md`, and two bash prechecks (`precheck-main-moved.sh`, `precheck-pr-review.sh`) |
-| [`test/run.ts`](test/run.ts) | CLI runner for live model experiments and `--rescore` grading of saved `.jsonl` runs |
+| [`test/cli.ts`](test/cli.ts) | unified `small-you` CLI dispatching `init`, `doctor`, `run`, `compare`, and `validate` |
+| [`test/init.ts`](test/init.ts) | dry-run and force-safe scaffold generator for bootstrapping new projects and eval suites |
+| [`test/doctor.ts`](test/doctor.ts) | offline linter/doctor checking user `.small-you/` configs, prompts, placeholders, traps, and fixture schemas |
+| [`test/suites.ts`](test/suites.ts) | multi-fixture suite discovery, prompt builder, and per-fixture grading profiles (`default`, `release-freeze`, `pr-triage`) |
+| [`test/compare.ts`](test/compare.ts) | deterministic saved-run diff comparator and JSON/Markdown scoreboard generator |
+| [`test/run.ts`](test/run.ts) | CLI runner for single or multi-fixture experiments and `--rescore` grading of saved `.jsonl` runs |
 | [`test/lib.ts`](test/lib.ts) | prompt builder, JSON answer extractor/parser, grading and verdict rules, JSONL loader, and table formatter |
-| [`test/providers.ts`](test/providers.ts) | model adapters for Pi, Gemini REST (`gemini-api/...`), and OpenAI Decisions (`openai-decisions/...`) |
-| [`test/validate.ts`](test/validate.ts) | offline integrity checks for templates, fixtures, linked pages, and saved result logs |
-| [`test/`](test) | fake ticket board (`fixture/`), experiment prompts (`small-you/`), saved runs (`results/`), and deterministic `*.test.ts` unit suites |
-| [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | CI workflow running typecheck, lint, shell checks, validation, offline unit tests, build, and rescore |
+| [`test/providers.ts`](test/providers.ts) | model adapters for Pi, Gemini REST (`gemini-api/...`), and OpenAI Decisions (`openai-decisions/...`) with bounded retries and timeout guards |
+| [`test/validate.ts`](test/validate.ts) | offline integrity checks for templates, all fixtures, linked pages, and saved result logs |
+| [`test/`](test) | default ticket board (`fixture/`), multi-fixture suites (`fixtures/`), saved runs (`results/`), and deterministic `*.test.ts` unit and shell tests |
+| [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | CI workflow running typecheck, lint, shellcheck, validation, strict doctor, offline tests, build, and CLI smoke tests |
 
-## By hand
+## By hand or with `small-you init`
 
-Copy `templates/` to `.small-you/` in your project, fill in every `<placeholder>`, and schedule `Read .small-you/brief.md and follow it.` in whatever runs your agents.
+Copy `templates/` to `.small-you/` in your project and fill in every `<placeholder>`, or bootstrap a project or eval suite offline with the scaffold generator:
 
-The shell prechecks in `templates/` exit `0` to start an automation, `1` to skip without invoking a model, and `2` on fetch, auth, or state-file errors:
+```sh
+bun run init -- ./my-eval-project --dry-run --owner Maya --repo acme/app --suite-id billing
+bun run init -- ./my-eval-project --owner Maya --repo acme/app --suite-id billing
+bun run doctor -- ./my-eval-project --strict
+```
 
-- `precheck-main-moved.sh`: starts only when the remote branch moves (defaults to `origin` / `main`; override with `SMALL_YOU_REMOTE` and `SMALL_YOU_BRANCH`).
-- `precheck-pr-review.sh`: starts only when another author's open PR has an unreviewed head commit (override query limit with `SMALL_YOU_PR_LIMIT`, default `100`).
+`init` supports `--mode eval|project|fixture`, refuses to overwrite existing files unless `--force` is passed (performing an atomic pre-flight check first), and produces configs that pass `doctor --strict`.
+
+The shell prechecks in `templates/` exit `0` to start an automation, `1` to skip without invoking a model, and `2` on fetch, auth, argument, or state-file errors. Both support `--dry-run` (`-n`) and `--state-file <path>` (or `SMALL_YOU_STATE_FILE`):
+
+- `precheck-main-moved.sh`: starts only when the remote branch moves (defaults to `origin` / `main`; override with `SMALL_YOU_REMOTE` and `SMALL_YOU_BRANCH`). `--dry-run` reports whether it would trigger or skip without modifying state.
+- `precheck-pr-review.sh`: starts only when another author's open PR has an unreviewed head commit (override query limit with `SMALL_YOU_PR_LIMIT`, default `100`). Sorts open PRs deterministically, normalizes CRLF state files, and supports `--record "<num> <sha>"` for atomic sorted state updates.
 
 ## Development and checks
 
@@ -66,10 +79,15 @@ Individual commands:
 | `bun run typecheck` | strict TypeScript check (`tsc --noEmit`) across `test/**/*.ts` |
 | `bun run lint` | `oxlint` correctness and suspicious rules with warnings denied |
 | `bun run lint:sh` | bash syntax check (`bash -n`) for `templates/precheck-*.sh` |
-| `bun run validate` | verify required templates, executable prechecks, fixture schema, linked pages, and saved `.jsonl` files |
-| `bun test` | run deterministic offline unit tests (parser, grader, mocked API adapters, CLI, prechecks, validator) |
-| `bun run build` | bundle `test/run.ts` with `bun build` into `dist/` |
+| `bun run validate` | verify required templates, executable prechecks, all fixture schemas, linked pages, and saved `.jsonl` files |
+| `bun run doctor` | run strict offline diagnostics across templates, prompts, traps, and fixtures |
+| `bun test` | run deterministic offline unit, localhost mock-server, and shell integration tests |
+| `bun run build` | bundle `test/run.ts` and `test/cli.ts` with `bun build` into `dist/` |
 | `bun run rescore` | re-grade `test/results/combined-fixture-v2.jsonl` offline |
+| `bun run compare -- <base.jsonl> <cand.jsonl> [--format md\|json\|text] [--fail-on-regression]` | compare two saved experiment logs deterministically |
+| `bun run scoreboard` | render a Markdown scoreboard across saved results |
+| `bun run init -- [dir] [--dry-run] [--force]` | scaffold a new project or agent eval suite |
+| `bun run cli -- <subcommand>` | invoke the unified `small-you` CLI (`init`, `doctor`, `run`, `compare`, `validate`) |
 
 ## Where this comes from
 

@@ -4,15 +4,23 @@
   "private": true,
   "type": "module",
   "description": "Short owner-judgment files, prechecks, and an experiment runner for scheduled coding agents.",
+  "bin": {
+    "small-you": "./dist/cli.js"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "lint": "oxlint --deny-warnings -D correctness -D suspicious test",
     "lint:sh": "bash -n templates/precheck-main-moved.sh templates/precheck-pr-review.sh",
     "test": "bun test",
-    "build": "bun build test/run.ts --target bun --outdir dist",
+    "build": "bun build test/run.ts --target bun --outdir dist && bun build test/cli.ts --target bun --outdir dist",
     "validate": "bun test/validate.ts",
+    "doctor": "bun test/doctor.ts --strict",
+    "compare": "bun test/compare.ts",
+    "init": "bun test/init.ts",
+    "cli": "bun test/cli.ts",
     "rescore": "bun test/run.ts --rescore test/results/combined-fixture-v2.jsonl",
-    "check": "bun run typecheck && bun run lint && bun run lint:sh && bun run validate && bun test && bun run build"
+    "scoreboard": "bun test/compare.ts --scoreboard test/results/combined-fixture-v2.jsonl test/results/opus-5-5-2026-10-16.jsonl --format md",
+    "check": "bun run typecheck && bun run lint && bun run lint:sh && bun run validate && bun run doctor && bun test && bun run build"
   },
   "devDependencies": {
     "@types/bun": "^1.4.2",
