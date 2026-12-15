@@ -3,6 +3,7 @@ import { runCompareCli } from "./compare.ts";
 import { runDiffPromptsCli } from "./diff-prompts.ts";
 import { runDoctorCli } from "./doctor.ts";
 import { runExportCli } from "./export.ts";
+import { runAnalyzeFailuresCli } from "./failures.ts";
 import { runGateCli } from "./gate.ts";
 import { runHistoryCli } from "./history.ts";
 import { runInitCli } from "./init.ts";
@@ -28,6 +29,7 @@ export const CLI_USAGE = [
   "  small-you history [targets] [opts]   Analyze chronological pass-rate and trap-regression trends",
   "  small-you stability [targets] [opts] Compute Wilson CIs and surface flaky traps across trials",
   "  small-you export [targets] [opts]    Export scored experiment results as RFC 4180 CSV or JSONL",
+  "  small-you analyze-failures [opts]    Classify failed eval cases by root cause and cluster mistakes",
   "  small-you gate [options]             Enforce CI regression thresholds against a baseline",
   "  small-you metrics [options]          Estimate token/cost budgets or summarize run latency and cost",
   "  small-you validate                   Validate this repository's templates, fixtures, and results",
@@ -62,6 +64,8 @@ export async function runCli(argv: string[]): Promise<number> {
       return runStabilityCli(rest);
     case "export":
       return runExportCli(rest);
+    case "analyze-failures":
+      return runAnalyzeFailuresCli(rest);
     case "gate":
       return runGateCli(rest);
     case "metrics":
