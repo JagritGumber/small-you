@@ -6,6 +6,7 @@ import { runExportCli } from "./export.ts";
 import { runGateCli } from "./gate.ts";
 import { runHistoryCli } from "./history.ts";
 import { runInitCli } from "./init.ts";
+import { runListFixturesCli, runShowFixtureCli } from "./inspect.ts";
 import { runMatrixCli } from "./matrix.ts";
 import { runMetricsCli } from "./metrics.ts";
 import { runMain } from "./run.ts";
@@ -19,6 +20,8 @@ export const CLI_USAGE = [
   "  small-you init [dir] [options]       Bootstrap a new small-you project or eval suite",
   "  small-you doctor [dir] [options]     Lint small-you configs, prompts, traps, and fixtures",
   "  small-you diff-prompts <a> <b>       Analyze added, removed, and modified prompt guardrails",
+  "  small-you list-fixtures [options]    List available fixtures with metadata, tags, and trap IDs",
+  "  small-you show-fixture <id> [opts]   Inspect fixture traps, tickets, and expected behaviors",
   "  small-you run [options]              Run or rescore single/multi-fixture experiments",
   "  small-you compare [options]          Compare saved JSONL runs or render scoreboards",
   "  small-you matrix [options]           Compare A/B prompt/system variants with per-trap deltas",
@@ -45,6 +48,10 @@ export async function runCli(argv: string[]): Promise<number> {
       return runDoctorCli(rest);
     case "diff-prompts":
       return runDiffPromptsCli(rest);
+    case "list-fixtures":
+      return runListFixturesCli(rest);
+    case "show-fixture":
+      return runShowFixtureCli(rest);
     case "compare":
       return runCompareCli(rest);
     case "matrix":
