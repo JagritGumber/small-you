@@ -9,6 +9,7 @@ import { runInitCli } from "./init.ts";
 import { runMatrixCli } from "./matrix.ts";
 import { runMetricsCli } from "./metrics.ts";
 import { runMain } from "./run.ts";
+import { runStabilityCli } from "./stability.ts";
 import { validateRepo } from "./validate.ts";
 
 export const CLI_USAGE = [
@@ -22,6 +23,7 @@ export const CLI_USAGE = [
   "  small-you compare [options]          Compare saved JSONL runs or render scoreboards",
   "  small-you matrix [options]           Compare A/B prompt/system variants with per-trap deltas",
   "  small-you history [targets] [opts]   Analyze chronological pass-rate and trap-regression trends",
+  "  small-you stability [targets] [opts] Compute Wilson CIs and surface flaky traps across trials",
   "  small-you export [targets] [opts]    Export scored experiment results as RFC 4180 CSV or JSONL",
   "  small-you gate [options]             Enforce CI regression thresholds against a baseline",
   "  small-you metrics [options]          Estimate token/cost budgets or summarize run latency and cost",
@@ -49,6 +51,8 @@ export async function runCli(argv: string[]): Promise<number> {
       return runMatrixCli(rest);
     case "history":
       return runHistoryCli(rest);
+    case "stability":
+      return runStabilityCli(rest);
     case "export":
       return runExportCli(rest);
     case "gate":
