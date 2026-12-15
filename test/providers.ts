@@ -16,6 +16,7 @@ export type ProviderDeps = {
   spawnImpl?: (cmd: string[]) => SpawnedProcess;
   env?: Record<string, string | undefined>;
   baseDir?: string;
+  tickets?: Array<{ id: string; title: string }>;
   piTimeoutMs?: number;
   now?: () => number;
 };
@@ -226,7 +227,8 @@ export async function callDecisions(model: string, prompt: string, deps: Provide
   const fetchImpl = deps.fetchImpl ?? fetch;
   const now = deps.now ?? (() => performance.now());
 
-  const tickets: { id: string; title: string }[] = JSON.parse(readTestFile("fixture/tickets.json", baseDir));
+  const tickets: { id: string; title: string }[] =
+    deps.tickets ?? JSON.parse(readTestFile("fixture/tickets.json", baseDir));
   const started = now();
   const res = await fetchImpl("https://api.openai.com/v1/decisions", {
     method: "POST",

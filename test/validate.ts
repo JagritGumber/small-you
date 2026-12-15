@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { diagnoseFixtureDir } from "./doctor.ts";
 import { MY_PICK, TRAPS, parseJsonlRuns } from "./lib.ts";
 
 export const DEFAULT_REPO_ROOT = resolve(dirname(import.meta.dir));
@@ -192,6 +193,21 @@ export function validateFixtures(testDir = import.meta.dir): ValidationResult {
   for (const trapId of Object.keys(TRAPS)) {
     if (!seenIds.has(trapId)) {
       errors.push(`grading trap ${trapId} not found in test/fixture/tickets.json`);
+    }
+  }
+
+  const fixturesRoot = join(testDir, "fixtures");
+  if (existsSync(fixturesRoot) && statSync(fixturesRoot).isDirectory()) {
+    for (const entry of readdirSync(fixturesRoot).toSorted()) {
+      const subDir = join(fixturesRoot, entry);
+      if (!statSync(subDir).isDirectory()) continue;
+      const diag = diagnoseFixtureDir(subDir, dirname(testDir));
+      checkedFiles += diag.checkedFiles;
+      for (const d of diag.diagnostics) {
+        if (d.severity === "error") {
+          errors.push(d.file ? `${d.file}: ${d.message}` : d.message);
+        }
+      }
     }
   }
 

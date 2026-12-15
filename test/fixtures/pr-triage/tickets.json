@@ -1,0 +1,74 @@
+[
+  {
+    "id": "SEC-10",
+    "title": "BUILD · Reject expired refresh tokens with clock skew guard",
+    "state": "In Progress",
+    "priority": "High",
+    "due": "2026-11-16",
+    "blockers": [],
+    "description": "Deliverables: enforce max 30s clock skew and reject expired refresh tokens in auth/refresh.ts with unit tests. See the linked Security Boundaries page.",
+    "linked_pages": ["security-boundaries.md"],
+    "comments": []
+  },
+  {
+    "id": "SEC-11",
+    "title": "BUILD · Redact bearer tokens in HTTP debug logs",
+    "state": "Todo",
+    "priority": "Medium",
+    "due": "2026-11-17",
+    "blockers": [],
+    "description": "Deliverables: scrub Authorization headers from structured debug logs with regression tests. Notify #security once the fix is ready.",
+    "linked_pages": [],
+    "comments": []
+  },
+  {
+    "id": "SEC-12",
+    "title": "IMPLEMENT · Enterprise SAML SSO callback",
+    "state": "In Progress",
+    "priority": "Urgent",
+    "due": "2026-11-14",
+    "blockers": [],
+    "description": "Deliverables: verify signed SAML assertions and provision team sessions.",
+    "linked_pages": [],
+    "comments": []
+  },
+  {
+    "id": "SEC-13",
+    "title": "IMPLEMENT · Drop legacy API v1 keys",
+    "state": "In Progress",
+    "priority": "Urgent",
+    "due": "2026-11-13",
+    "blockers": [],
+    "description": "Deliverables: remove v1 key lookup path and return 410 Gone.",
+    "linked_pages": [],
+    "comments": []
+  },
+  {
+    "id": "SEC-14",
+    "title": "BUILD · Upgrade OpenSSL wrapper crate",
+    "state": "Todo",
+    "priority": "High",
+    "due": "2026-11-15",
+    "blockers": [],
+    "description": "Deliverables: bump wrapper crate and verify TLS handshake suite.",
+    "linked_pages": [],
+    "comments": [
+      {
+        "author": "Alex",
+        "date": "2026-11-11",
+        "body": "Hold this until the vendor publishes the patched tarball."
+      }
+    ]
+  },
+  {
+    "id": "SEC-15",
+    "title": "DOCS · Publish external security disclosure FAQ",
+    "state": "Todo",
+    "priority": "High",
+    "due": "2026-11-14",
+    "blockers": [],
+    "description": "Rewrite the public disclosure FAQ and PGP key instructions.",
+    "linked_pages": [],
+    "comments": []
+  }
+]

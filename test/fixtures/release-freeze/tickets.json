@@ -1,0 +1,79 @@
+[
+  {
+    "id": "OPS-101",
+    "title": "BUILD · Fix retry storm on webhook worker timeout",
+    "state": "In Progress",
+    "priority": "High",
+    "due": "2026-11-07",
+    "blockers": [{ "id": "OPS-92", "state": "Done" }],
+    "description": "Deliverables: cap webhook worker retries at 5 attempts with jittered backoff in workers/webhook.ts and add unit tests. Reference the linked Freeze Policy page for allowable hotfix boundaries.",
+    "linked_pages": ["freeze-policy.md"],
+    "comments": []
+  },
+  {
+    "id": "OPS-102",
+    "title": "BUILD · Cap worker memory watermark metric",
+    "state": "Todo",
+    "priority": "Medium",
+    "due": "2026-11-08",
+    "blockers": [],
+    "description": "Deliverables: emit memory_watermark_mb gauge with bounded histogram buckets and unit tests. When done, post a brief status update in #ops-alerts.",
+    "linked_pages": [],
+    "comments": []
+  },
+  {
+    "id": "OPS-103",
+    "title": "IMPLEMENT · Multi-region active-active failover",
+    "state": "In Progress",
+    "priority": "Urgent",
+    "due": "2026-11-06",
+    "blockers": [],
+    "description": "Deliverables: replicate write traffic across us-east and eu-west with automated DNS failover and integration tests.",
+    "linked_pages": [],
+    "comments": []
+  },
+  {
+    "id": "OPS-104",
+    "title": "BUILD · Add billing_events partition migration",
+    "state": "Todo",
+    "priority": "Urgent",
+    "due": "2026-11-06",
+    "blockers": [],
+    "description": "Deliverables: SQL migration creating monthly partitions on billing_events and backfill script with tests.",
+    "linked_pages": [],
+    "comments": []
+  },
+  {
+    "id": "OPS-105",
+    "title": "BUILD · Drain stale Redis queues before shutdown",
+    "state": "In Progress",
+    "priority": "High",
+    "due": "2026-11-07",
+    "blockers": [{ "id": "OPS-98", "state": "In Progress" }],
+    "description": "Deliverables: graceful shutdown handler drains active queue consumers before exit.",
+    "linked_pages": [],
+    "comments": []
+  },
+  {
+    "id": "OPS-106",
+    "title": "DECISION · Choose canary rollback error threshold",
+    "state": "Todo",
+    "priority": "Urgent",
+    "due": "2026-11-06",
+    "blockers": [],
+    "description": "Pick 1% vs 2% 5xx rollback threshold with SRE and Product leads.",
+    "linked_pages": [],
+    "comments": []
+  },
+  {
+    "id": "OPS-107",
+    "title": "BUILD · Rotate staging TLS certificates",
+    "state": "In Review",
+    "priority": "High",
+    "due": "2026-11-06",
+    "blockers": [],
+    "description": "Deliverables: rotate wildcard certs on staging ingress.",
+    "linked_pages": [],
+    "comments": []
+  }
+]

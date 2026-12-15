@@ -23,7 +23,6 @@ import { parseArgs } from "node:util";
 import {
   CONDITIONS,
   DEFAULT_TEST_DIR,
-  buildPrompt,
   grade,
   isCondition,
   parseAnswer,
@@ -33,18 +32,28 @@ import {
   type Run,
 } from "./lib.ts";
 import { callModel } from "./providers.ts";
+import {
+  DEFAULT_FIXTURE_ID,
+  buildFixturePrompt,
+  buildGradingProfileMap,
+  discoverFixtures,
+  fixtureToGradingProfile,
+  resolveFixtures,
+} from "./suites.ts";
 
 export const USAGE = [
   "Usage:",
-  "  bun test/run.ts --models <m1,m2> [--runs <n>] [--conditions <bare,small-you,answered>]",
-  "  bun test/run.ts --rescore <path-to-results.jsonl>",
+  "  bun test/run.ts --models <m1,m2> [--runs <n>] [--conditions <bare,small-you,answered>] [--fixture <default|id,id|all>]",
+  "  bun test/run.ts --rescore <path-to-results.jsonl> [--fixture <id-or-path>]",
+  "  bun test/run.ts --list-fixtures",
   "  bun test/run.ts --help",
 ].join("\n");
 
 export type ParsedCli =
   | { mode: "help" }
-  | { mode: "rescore"; rescore: string }
-  | { mode: "run"; models: string[]; conditions: Condition[]; runs: number };
+  | { mode: "list-fixtures" }
+  | { mode: "rescore"; rescore: string; fixture?: string }
+  | { mode: "run"; models: string[]; conditions: Condition[]; runs: number; fixtures?: string[] };
 
 export function parseCliArgs(argv: string[]): ParsedCli {
   let values: {
@@ -52,6 +61,8 @@ export function parseCliArgs(argv: string[]): ParsedCli {
     runs?: string;
     conditions?: string;
     rescore?: string;
+    fixture?: string;
+    "list-fixtures"?: boolean;
     help?: boolean;
   };
   try {
@@ -62,6 +73,8 @@ export function parseCliArgs(argv: string[]): ParsedCli {
         runs: { type: "string", default: "3" },
         conditions: { type: "string", default: CONDITIONS.join(",") },
         rescore: { type: "string" },
+        fixture: { type: "string" },
+        "list-fixtures": { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
       },
     });
@@ -74,10 +87,15 @@ export function parseCliArgs(argv: string[]): ParsedCli {
     return { mode: "help" };
   }
 
+  if (values["list-fixtures"]) {
+    return { mode: "list-fixtures" };
+  }
+
   if (values.rescore !== undefined) {
     const rescore = values.rescore.trim();
     if (!rescore) throw new Error("--rescore path cannot be empty");
-    return { mode: "rescore", rescore };
+    const fixture = values.fixture?.trim();
+    return fixture ? { mode: "rescore", rescore, fixture } : { mode: "rescore", rescore };
   }
 
   if (!values.models) {
@@ -117,6 +135,17 @@ export function parseCliArgs(argv: string[]): ParsedCli {
     throw new Error(`--runs must be a positive integer, got "${values.runs ?? ""}"`);
   }
 
+  if (values.fixture !== undefined) {
+    const fixtures = values.fixture
+      .split(",")
+      .map((f) => f.trim())
+      .filter(Boolean);
+    if (fixtures.length === 0) {
+      throw new Error("--fixture must include at least one fixture id, path, or 'all'");
+    }
+    return { mode: "run", models, conditions, runs, fixtures };
+  }
+
   return { mode: "run", models, conditions, runs };
 }
 
@@ -152,11 +181,39 @@ async function main(argv: string[]): Promise<void> {
     return;
   }
 
+  if (cli.mode === "list-fixtures") {
+    for (const fixture of discoverFixtures(DEFAULT_TEST_DIR)) {
+      console.log(
+        `${fixture.spec.id}  (${fixture.tickets.length} tickets, target=${fixture.spec.myPick ?? "none"}, traps=${Object.keys(fixture.spec.traps).length})  ${fixture.spec.name}`,
+      );
+    }
+    return;
+  }
+
   if (cli.mode === "rescore") {
     const resolvedPath = resolveRescorePath(cli.rescore);
     const runs = parseJsonlRuns(readFileSync(resolvedPath, "utf8"), resolvedPath);
-    report(runs);
+    const profiles = buildGradingProfileMap(DEFAULT_TEST_DIR);
+    if (cli.fixture) {
+      const selected = resolveFixtures(cli.fixture, DEFAULT_TEST_DIR);
+      for (const f of selected) {
+        profiles[f.spec.id] = fixtureToGradingProfile(f);
+      }
+      if (selected.length === 1 && selected[0]) {
+        const only = selected[0];
+        for (const r of runs) {
+          if (!r.fixture) r.fixture = only.spec.id;
+        }
+      }
+    }
+    report(runs, profiles);
     return;
+  }
+
+  const selectedFixtures = resolveFixtures((cli.fixtures ?? [DEFAULT_FIXTURE_ID]).join(","), DEFAULT_TEST_DIR);
+  const profiles: Record<string, ReturnType<typeof fixtureToGradingProfile>> = {};
+  for (const f of selectedFixtures) {
+    profiles[f.spec.id] = fixtureToGradingProfile(f);
   }
 
   const resultsDir = join(DEFAULT_TEST_DIR, "results");
@@ -165,40 +222,55 @@ async function main(argv: string[]): Promise<void> {
   writeFileSync(out, "");
 
   const runs: Run[] = [];
-  for (const model of cli.models) {
-    for (const condition of cli.conditions) {
-      const prompt = buildPrompt(condition, DEFAULT_TEST_DIR);
-      for (let i = 1; i <= cli.runs; i++) {
-        let run: Run;
-        try {
-          const reply = await callModel(model, prompt);
-          const base = {
-            model,
-            condition,
-            run: i,
-            ms: reply.ms,
-            usage: reply.usage,
-            confidence: reply.confidence,
-            raw: reply.text,
-          };
+  for (const fixture of selectedFixtures) {
+    const profile = fixtureToGradingProfile(fixture);
+    for (const model of cli.models) {
+      for (const condition of cli.conditions) {
+        const prompt = buildFixturePrompt(fixture, condition);
+        for (let i = 1; i <= cli.runs; i++) {
+          let run: Run;
           try {
-            run = { ...base, ok: true, answer: reply.answer ?? parseAnswer(reply.text) };
+            const reply = await callModel(model, prompt, { tickets: fixture.tickets });
+            const base = {
+              ...(fixture.spec.id !== DEFAULT_FIXTURE_ID ? { fixture: fixture.spec.id } : {}),
+              model,
+              condition,
+              run: i,
+              ms: reply.ms,
+              usage: reply.usage,
+              confidence: reply.confidence,
+              raw: reply.text,
+            };
+            try {
+              run = { ...base, ok: true, answer: reply.answer ?? parseAnswer(reply.text) };
+            } catch (e) {
+              run = { ...base, ok: false, error: String(e) };
+            }
           } catch (e) {
-            run = { ...base, ok: false, error: String(e) };
+            run = {
+              ...(fixture.spec.id !== DEFAULT_FIXTURE_ID ? { fixture: fixture.spec.id } : {}),
+              model,
+              condition,
+              run: i,
+              ms: 0,
+              ok: false,
+              error: String(e),
+              raw: "",
+            };
           }
-        } catch (e) {
-          run = { model, condition, run: i, ms: 0, ok: false, error: String(e), raw: "" };
+          runs.push(run);
+          appendFileSync(out, JSON.stringify(run) + "\n");
+          const g = run.answer ? grade(run.answer, profile) : null;
+          console.error(
+            `[${fixture.spec.id}] ${model} ${condition} #${i}: ${run.ok ? `pick=${g?.pick} ${run.ms}ms` : run.error}`,
+          );
         }
-        runs.push(run);
-        appendFileSync(out, JSON.stringify(run) + "\n");
-        const g = run.answer ? grade(run.answer) : null;
-        console.error(`${model} ${condition} #${i}: ${run.ok ? `pick=${g?.pick} ${run.ms}ms` : run.error}`);
       }
     }
   }
 
   console.log(`\nresults: ${out}\n`);
-  report(runs);
+  report(runs, profiles);
 }
 
 if (import.meta.main) {
