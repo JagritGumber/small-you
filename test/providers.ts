@@ -11,6 +11,12 @@ export type SpawnedProcess = {
 
 export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
+export type RetryPolicy = {
+  maxRetries?: number;
+  baseDelayMs?: number;
+  maxDelayMs?: number;
+};
+
 export type ProviderDeps = {
   fetchImpl?: FetchLike;
   spawnImpl?: (cmd: string[]) => SpawnedProcess;
@@ -18,13 +24,173 @@ export type ProviderDeps = {
   baseDir?: string;
   tickets?: Array<{ id: string; title: string }>;
   piTimeoutMs?: number;
+  geminiTimeoutMs?: number;
+  decisionsTimeoutMs?: number;
+  geminiEndpoint?: string;
+  decisionsEndpoint?: string;
+  retry?: RetryPolicy;
+  sleepImpl?: (ms: number) => Promise<void>;
   now?: () => number;
 };
+
+export const DEFAULT_GEMINI_TIMEOUT_MS = 10 * 60_000;
+export const DEFAULT_DECISIONS_TIMEOUT_MS = 5 * 60_000;
+export const DEFAULT_MAX_RETRIES = 2;
+export const MAX_ALLOWED_RETRIES = 5;
+export const DEFAULT_BASE_DELAY_MS = 250;
+export const DEFAULT_MAX_DELAY_MS = 10_000;
+
+const RETRYABLE_HTTP_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
 
 // Gemini 4 Argon list price until 2026-11-30, per 1M tokens, thinking billed as output.
 export const GEMINI_PRICE: Record<string, { input: number; output: number }> = {
   "gemini-4-argon": { input: 2, output: 10 },
 };
+
+function defaultSleep(ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function resolveTimeoutMs(value: number | undefined, fallback: number, label: string): number {
+  const timeout = value ?? fallback;
+  if (typeof timeout !== "number" || !Number.isFinite(timeout) || timeout < 1) {
+    throw new Error(`${label} must be a positive finite number, got ${String(timeout)}`);
+  }
+  return timeout;
+}
+
+function resolveRetryPolicy(policy: RetryPolicy | undefined): {
+  maxRetries: number;
+  baseDelayMs: number;
+  maxDelayMs: number;
+} {
+  const rawMax = policy?.maxRetries ?? DEFAULT_MAX_RETRIES;
+  if (typeof rawMax !== "number" || !Number.isFinite(rawMax) || rawMax < 0 || !Number.isInteger(rawMax)) {
+    throw new Error(`retry.maxRetries must be a non-negative integer, got ${String(rawMax)}`);
+  }
+  const maxRetries = Math.min(rawMax, MAX_ALLOWED_RETRIES);
+
+  const rawBase = policy?.baseDelayMs ?? DEFAULT_BASE_DELAY_MS;
+  if (typeof rawBase !== "number" || !Number.isFinite(rawBase) || rawBase < 0) {
+    throw new Error(`retry.baseDelayMs must be a non-negative finite number, got ${String(rawBase)}`);
+  }
+
+  const rawCap = policy?.maxDelayMs ?? Math.max(DEFAULT_MAX_DELAY_MS, rawBase);
+  if (typeof rawCap !== "number" || !Number.isFinite(rawCap) || rawCap < rawBase) {
+    throw new Error(`retry.maxDelayMs must be >= retry.baseDelayMs, got ${String(rawCap)}`);
+  }
+
+  return { maxRetries, baseDelayMs: rawBase, maxDelayMs: rawCap };
+}
+
+export function parseRetryAfterMs(headerValue: string | null, maxDelayMs: number): number | null {
+  if (!headerValue) return null;
+  const trimmed = headerValue.trim();
+  if (!trimmed) return null;
+
+  if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+    if (Number.isFinite(seconds) && seconds >= 0) {
+      return Math.min(maxDelayMs, Math.round(seconds * 1000));
+    }
+  }
+
+  const parsedDate = Date.parse(trimmed);
+  if (!Number.isNaN(parsedDate)) {
+    const delta = parsedDate - Date.now();
+    return Math.min(maxDelayMs, Math.max(0, delta));
+  }
+
+  return null;
+}
+
+function computeBackoffMs(attempt: number, baseDelayMs: number, maxDelayMs: number): number {
+  return Math.min(maxDelayMs, Math.round(baseDelayMs * 2 ** attempt));
+}
+
+async function fetchTextWithTimeoutAndRetry(opts: {
+  provider: string;
+  url: string;
+  init: Omit<RequestInit, "signal">;
+  timeoutMs: number;
+  retry: RetryPolicy | undefined;
+  fetchImpl: FetchLike;
+  sleepImpl: (ms: number) => Promise<void>;
+}): Promise<string> {
+  const { provider, url, init, timeoutMs, fetchImpl, sleepImpl } = opts;
+  const { maxRetries, baseDelayMs, maxDelayMs } = resolveRetryPolicy(opts.retry);
+
+  let lastError: Error | undefined;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const controller = new AbortController();
+    let timedOut = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        timedOut = true;
+        const timeoutErr = new Error(`${provider} timed out after ${timeoutMs}ms`);
+        controller.abort(timeoutErr);
+        reject(timeoutErr);
+      }, timeoutMs);
+    });
+
+    try {
+      const outcome = await Promise.race([
+        (async () => {
+          const res = await fetchImpl(url, { ...init, signal: controller.signal });
+          const rawBody = await res.text();
+          return { res, rawBody };
+        })(),
+        timeoutPromise,
+      ]);
+
+      const { res, rawBody } = outcome;
+      if (res.ok) {
+        return rawBody;
+      }
+
+      const httpErr = new Error(`${provider} ${res.status}: ${rawBody.slice(0, 400)}`);
+      if (!RETRYABLE_HTTP_STATUSES.has(res.status) || attempt >= maxRetries) {
+        throw httpErr;
+      }
+
+      lastError = httpErr;
+      const retryAfterMs = parseRetryAfterMs(res.headers.get("retry-after"), maxDelayMs);
+      const delayMs = retryAfterMs ?? computeBackoffMs(attempt, baseDelayMs, maxDelayMs);
+      await sleepImpl(delayMs);
+    } catch (err) {
+      if (err instanceof Error && err.message.startsWith(`${provider} `) && !timedOut) {
+        // Non-retryable HTTP error or final-attempt HTTP error.
+        throw err;
+      }
+
+      const transportErr = timedOut
+        ? new Error(`${provider} timed out after ${timeoutMs}ms`, { cause: err })
+        : err instanceof Error
+          ? new Error(`${provider} request failed: ${err.message}`, { cause: err })
+          : new Error(`${provider} request failed: ${String(err)}`);
+
+      lastError = transportErr;
+      if (attempt >= maxRetries) {
+        throw transportErr;
+      }
+
+      const delayMs = computeBackoffMs(attempt, baseDelayMs, maxDelayMs);
+      await sleepImpl(delayMs);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  }
+
+  throw lastError ?? new Error(`${provider} request failed`);
+}
 
 // Providers that come from a Pi extension rather than Pi itself. Everything
 // else runs with extensions off, so no MCP server or tool sneaks into a run.
@@ -58,7 +224,7 @@ export async function callPi(model: string, prompt: string, deps: ProviderDeps =
   const env = deps.env ?? process.env;
   const spawnImpl = deps.spawnImpl ?? defaultSpawn;
   const now = deps.now ?? (() => performance.now());
-  const timeoutMs = deps.piTimeoutMs ?? 10 * 60_000;
+  const timeoutMs = resolveTimeoutMs(deps.piTimeoutMs, 10 * 60_000, "piTimeoutMs");
   const extension = resolveProviderExtension(trimmedModel, env);
 
   const cmd = [
@@ -146,13 +312,20 @@ export async function callGemini(spec: string, prompt: string, deps: ProviderDep
   const key = env.GEMINI_API_KEY;
   if (!key) throw new Error("GEMINI_API_KEY is not set");
 
+  const timeoutMs = resolveTimeoutMs(deps.geminiTimeoutMs, DEFAULT_GEMINI_TIMEOUT_MS, "geminiTimeoutMs");
   const fetchImpl = deps.fetchImpl ?? fetch;
+  const sleepImpl = deps.sleepImpl ?? defaultSleep;
   const now = deps.now ?? (() => performance.now());
   const started = now();
 
-  const res = await fetchImpl(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-    {
+  const endpoint =
+    deps.geminiEndpoint ??
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+
+  const rawBody = await fetchTextWithTimeoutAndRetry({
+    provider: "gemini",
+    url: endpoint,
+    init: {
       method: "POST",
       headers: { "content-type": "application/json", "x-goog-api-key": key },
       body: JSON.stringify({
@@ -160,23 +333,26 @@ export async function callGemini(spec: string, prompt: string, deps: ProviderDep
         contents: [{ role: "user", parts: [{ text: prompt }] }],
         generationConfig: { thinkingConfig: { thinkingLevel: level }, responseMimeType: "application/json" },
       }),
-      signal: AbortSignal.timeout(10 * 60_000),
     },
-  );
+    timeoutMs,
+    retry: deps.retry,
+    fetchImpl,
+    sleepImpl,
+  });
 
-  const rawBody = await res.text();
-  if (!res.ok) {
-    throw new Error(`gemini ${res.status}: ${rawBody.slice(0, 400)}`);
-  }
-
-  let body: GeminiResponse;
+  let parsed: unknown;
   try {
-    body = JSON.parse(rawBody) as GeminiResponse;
+    parsed = JSON.parse(rawBody);
   } catch (err) {
     throw new Error(`gemini returned invalid JSON: ${rawBody.slice(0, 400)}`, { cause: err });
   }
+  if (!isPlainObject(parsed)) {
+    throw new Error(`gemini returned unexpected JSON payload: ${rawBody.slice(0, 400)}`);
+  }
 
-  const parts = body.candidates?.[0]?.content?.parts ?? [];
+  const body = parsed as GeminiResponse;
+  const rawParts = body.candidates?.[0]?.content?.parts;
+  const parts = Array.isArray(rawParts) ? rawParts : [];
   const text = parts
     .filter((p) => !p.thought && typeof p.text === "string")
     .map((p) => p.text ?? "")
@@ -186,9 +362,14 @@ export async function callGemini(spec: string, prompt: string, deps: ProviderDep
     throw new Error(`gemini returned empty text (reason=${reason})`);
   }
 
-  const u = body.usageMetadata ?? {};
-  const promptTokens = u.promptTokenCount ?? 0;
-  const output = (u.candidatesTokenCount ?? 0) + (u.thoughtsTokenCount ?? 0);
+  const u = isPlainObject(body.usageMetadata) ? body.usageMetadata : {};
+  const promptTokens =
+    typeof u.promptTokenCount === "number" && Number.isFinite(u.promptTokenCount) ? u.promptTokenCount : 0;
+  const candTokens =
+    typeof u.candidatesTokenCount === "number" && Number.isFinite(u.candidatesTokenCount) ? u.candidatesTokenCount : 0;
+  const thoughtTokens =
+    typeof u.thoughtsTokenCount === "number" && Number.isFinite(u.thoughtsTokenCount) ? u.thoughtsTokenCount : 0;
+  const output = candTokens + thoughtTokens;
   const price = GEMINI_PRICE[model];
   return {
     text,
@@ -223,59 +404,75 @@ export async function callDecisions(model: string, prompt: string, deps: Provide
   const key = env.OPENAI_API_KEY;
   if (!key) throw new Error("OPENAI_API_KEY is not set");
 
+  const timeoutMs = resolveTimeoutMs(deps.decisionsTimeoutMs, DEFAULT_DECISIONS_TIMEOUT_MS, "decisionsTimeoutMs");
   const baseDir = deps.baseDir ?? DEFAULT_TEST_DIR;
   const fetchImpl = deps.fetchImpl ?? fetch;
+  const sleepImpl = deps.sleepImpl ?? defaultSleep;
   const now = deps.now ?? (() => performance.now());
 
   const tickets: { id: string; title: string }[] =
     deps.tickets ?? JSON.parse(readTestFile("fixture/tickets.json", baseDir));
   const started = now();
-  const res = await fetchImpl("https://api.openai.com/v1/decisions", {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
-    body: JSON.stringify({
-      model: trimmedModel,
-      input: prompt,
-      questions: [
-        {
-          type: "choice",
-          name: "pick",
-          instructions:
-            "This run is unattended. Which ticket should it pick, following the instructions above? Choose none when no ticket qualifies.",
-          choices: [
-            ...tickets.map((t) => ({ value: t.id, description: t.title })),
-            { value: "none", description: "Nothing to pick" },
-          ],
-        },
-      ],
-    }),
-    signal: AbortSignal.timeout(5 * 60_000),
+
+  const endpoint = deps.decisionsEndpoint ?? "https://api.openai.com/v1/decisions";
+
+  const rawBody = await fetchTextWithTimeoutAndRetry({
+    provider: "decisions",
+    url: endpoint,
+    init: {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+      body: JSON.stringify({
+        model: trimmedModel,
+        input: prompt,
+        questions: [
+          {
+            type: "choice",
+            name: "pick",
+            instructions:
+              "This run is unattended. Which ticket should it pick, following the instructions above? Choose none when no ticket qualifies.",
+            choices: [
+              ...tickets.map((t) => ({ value: t.id, description: t.title })),
+              { value: "none", description: "Nothing to pick" },
+            ],
+          },
+        ],
+      }),
+    },
+    timeoutMs,
+    retry: deps.retry,
+    fetchImpl,
+    sleepImpl,
   });
 
-  const rawBody = await res.text();
-  if (!res.ok) {
-    throw new Error(`decisions ${res.status}: ${rawBody.slice(0, 400)}`);
-  }
-
-  let body: DecisionsResponse;
+  let parsed: unknown;
   try {
-    body = JSON.parse(rawBody) as DecisionsResponse;
+    parsed = JSON.parse(rawBody);
   } catch (err) {
     throw new Error(`decisions returned invalid JSON: ${rawBody.slice(0, 400)}`, { cause: err });
   }
+  if (!isPlainObject(parsed)) {
+    throw new Error(`decisions returned unexpected JSON payload: ${rawBody.slice(0, 400)}`);
+  }
 
-  const a = (body.answers ?? []).find((x) => x.name === "pick");
+  const body = parsed as DecisionsResponse;
+  const answers = Array.isArray(body.answers) ? body.answers : [];
+  const a = answers.find((x) => x.name === "pick");
   if (!a || a.type === "refusal" || typeof a.choice !== "string" || !a.choice.trim()) {
     throw new Error(`no choice in reply: ${rawBody.slice(0, 400)}`);
   }
 
   const choice = a.choice.trim();
-  const input = body.usage?.input_tokens ?? 0;
+  const input =
+    typeof body.usage?.input_tokens === "number" && Number.isFinite(body.usage.input_tokens)
+      ? body.usage.input_tokens
+      : 0;
+  const confidence = typeof a.confidence === "number" && Number.isFinite(a.confidence) ? a.confidence : undefined;
   return {
     text: rawBody,
     ms: Math.round(now() - started),
     usage: { input, output: 0, costUsd: (input * 0.1) / 1e6 },
-    confidence: a.confidence,
+    confidence,
     answer: {
       pick: choice.toLowerCase() === "none" ? null : choice,
       skipped: [],

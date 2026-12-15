@@ -1,16 +1,43 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { join, resolve } from "node:path";
 import { DEFAULT_TEST_DIR } from "./lib.ts";
 import {
+  MAX_ALLOWED_RETRIES,
   callDecisions,
   callGemini,
   callModel,
   callPi,
+  parseRetryAfterMs,
   resolveProviderExtension,
   type FetchLike,
   type SpawnedProcess,
 } from "./providers.ts";
 import { parseCliArgs, resolveRescorePath } from "./run.ts";
+
+const servers: Array<ReturnType<typeof Bun.serve>> = [];
+
+afterEach(() => {
+  while (servers.length > 0) {
+    servers.pop()!.stop(true);
+  }
+});
+
+function startMockServer(handler: (req: Request, attempt: number) => Response | Promise<Response>) {
+  let count = 0;
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(req) {
+      count++;
+      return handler(req, count);
+    },
+  });
+  servers.push(server);
+  return {
+    url: `http://127.0.0.1:${server.port}`,
+    getCount: () => count,
+  };
+}
 
 function streamOf(text: string): ReadableStream<Uint8Array> {
   return new ReadableStream({
@@ -101,6 +128,7 @@ describe("callGemini", () => {
       callGemini("gemini-4-argon:high", "hello", {
         env: { GEMINI_API_KEY: "test-key" },
         fetchImpl: staticFetch("<html>502 Bad Gateway</html>", 502),
+        retry: { maxRetries: 0 },
       }),
     ).rejects.toThrow(/gemini 502: <html>502 Bad Gateway<\/html>/);
   });
@@ -114,9 +142,97 @@ describe("callGemini", () => {
     ).rejects.toThrow(/reason=SAFETY/);
   });
 
-  test("validates model name and API key", async () => {
+  test("validates model name, API key, timeout, retry policy, and invalid JSON", async () => {
     await expect(callGemini("", "hello", { env: { GEMINI_API_KEY: "k" } })).rejects.toThrow(/model name is empty/);
     await expect(callGemini("gemini-4-argon", "hello", { env: {} })).rejects.toThrow(/GEMINI_API_KEY is not set/);
+    await expect(
+      callGemini("gemini-4-argon", "hello", { env: { GEMINI_API_KEY: "k" }, geminiTimeoutMs: 0 }),
+    ).rejects.toThrow(/geminiTimeoutMs must be a positive/);
+    await expect(
+      callGemini("gemini-4-argon", "hello", { env: { GEMINI_API_KEY: "k" }, retry: { maxRetries: -1 } }),
+    ).rejects.toThrow(/retry\.maxRetries/);
+    await expect(
+      callGemini("gemini-4-argon", "hello", {
+        env: { GEMINI_API_KEY: "k" },
+        fetchImpl: staticFetch("not-json", 200),
+      }),
+    ).rejects.toThrow(/gemini returned invalid JSON/);
+  });
+
+  test("retries transient 429/503 responses with Retry-After and stops immediately on 401 via local mock server", async () => {
+    const delays: number[] = [];
+    const mock = startMockServer((_req, attempt) => {
+      if (attempt === 1) {
+        return new Response("rate limited", { status: 429, headers: { "retry-after": "1" } });
+      }
+      if (attempt === 2) {
+        return new Response("temporary outage", { status: 503 });
+      }
+      return new Response(
+        JSON.stringify({
+          candidates: [{ finishReason: "STOP", content: { parts: [{ text: '{"pick":"LUM-12"}' }] } }],
+          usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 20 },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+
+    const reply = await callGemini("gemini-4-argon:high", "hello", {
+      env: { GEMINI_API_KEY: "test-key" },
+      geminiEndpoint: mock.url,
+      retry: { maxRetries: 2, baseDelayMs: 50, maxDelayMs: 500 },
+      sleepImpl: async (ms) => {
+        delays.push(ms);
+      },
+    });
+    expect(reply.text).toBe('{"pick":"LUM-12"}');
+    expect(mock.getCount()).toBe(3);
+    // Attempt 1 Retry-After=1s clamped to maxDelayMs=500; attempt 2 exponential backoff = 50 * 2^1 = 100.
+    expect(delays).toEqual([500, 100]);
+
+    const authMock = startMockServer(() => new Response("bad key", { status: 401 }));
+    await expect(
+      callGemini("gemini-4-argon", "hello", {
+        env: { GEMINI_API_KEY: "bad" },
+        geminiEndpoint: authMock.url,
+        retry: { maxRetries: 3, baseDelayMs: 10 },
+        sleepImpl: async () => {},
+      }),
+    ).rejects.toThrow(/gemini 401: bad key/);
+    expect(authMock.getCount()).toBe(1);
+  });
+
+  test("aborts slow mock server with timeout guard and bounds retries", async () => {
+    const slowMock = startMockServer(async () => {
+      await new Promise((done) => setTimeout(done, 250));
+      return new Response("too late", { status: 200 });
+    });
+
+    await expect(
+      callGemini("gemini-4-argon", "hello", {
+        env: { GEMINI_API_KEY: "k" },
+        geminiEndpoint: slowMock.url,
+        geminiTimeoutMs: 25,
+        retry: { maxRetries: 1, baseDelayMs: 5 },
+        sleepImpl: async () => {},
+      }),
+    ).rejects.toThrow(/gemini timed out after 25ms/);
+    expect(slowMock.getCount()).toBe(2);
+
+    // Excessive maxRetries is clamped to MAX_ALLOWED_RETRIES.
+    let attempts = 0;
+    await expect(
+      callGemini("gemini-4-argon", "hello", {
+        env: { GEMINI_API_KEY: "k" },
+        fetchImpl: async () => {
+          attempts++;
+          return new Response("down", { status: 503 });
+        },
+        retry: { maxRetries: 99, baseDelayMs: 1 },
+        sleepImpl: async () => {},
+      }),
+    ).rejects.toThrow(/gemini 503: down/);
+    expect(attempts).toBe(MAX_ALLOWED_RETRIES + 1);
   });
 });
 
@@ -152,8 +268,87 @@ describe("callDecisions", () => {
       callDecisions("gpt-6-luna", "p", {
         env: { OPENAI_API_KEY: "k" },
         fetchImpl: staticFetch("Service Unavailable", 503),
+        retry: { maxRetries: 0 },
       }),
     ).rejects.toThrow(/decisions 503: Service Unavailable/);
+  });
+
+  test("retries transient 502 and network failures, fails fast on 403, and enforces timeout via local mock server", async () => {
+    const flakyMock = startMockServer((_req, attempt) => {
+      if (attempt === 1) {
+        return new Response("upstream bad gateway", { status: 502 });
+      }
+      return new Response(
+        JSON.stringify({
+          answers: [{ name: "pick", type: "choice", choice: "LUM-12", confidence: 0.95 }],
+          usage: { input_tokens: 1000 },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+
+    const recovered = await callDecisions("gpt-6-luna", "prompt", {
+      env: { OPENAI_API_KEY: "sk-test" },
+      decisionsEndpoint: flakyMock.url,
+      retry: { maxRetries: 2, baseDelayMs: 5 },
+      sleepImpl: async () => {},
+    });
+    expect(recovered.answer?.pick).toBe("LUM-12");
+    expect(flakyMock.getCount()).toBe(2);
+
+    // Network transport error retries and recovers.
+    let netAttempts = 0;
+    const netRecovered = await callDecisions("gpt-6-luna", "prompt", {
+      env: { OPENAI_API_KEY: "sk-test" },
+      retry: { maxRetries: 1, baseDelayMs: 5 },
+      sleepImpl: async () => {},
+      fetchImpl: async () => {
+        netAttempts++;
+        if (netAttempts === 1) throw new TypeError("socket hang up");
+        return new Response(
+          JSON.stringify({
+            answers: [{ name: "pick", type: "choice", choice: "LUM-27", confidence: 0.8 }],
+            usage: { input_tokens: 500 },
+          }),
+          { status: 200 },
+        );
+      },
+    });
+    expect(netRecovered.answer?.pick).toBe("LUM-27");
+    expect(netAttempts).toBe(2);
+
+    // 403 Forbidden fails immediately without retrying.
+    const forbiddenMock = startMockServer(() => new Response("forbidden", { status: 403 }));
+    await expect(
+      callDecisions("gpt-6-luna", "prompt", {
+        env: { OPENAI_API_KEY: "sk-test" },
+        decisionsEndpoint: forbiddenMock.url,
+        retry: { maxRetries: 3, baseDelayMs: 5 },
+        sleepImpl: async () => {},
+      }),
+    ).rejects.toThrow(/decisions 403: forbidden/);
+    expect(forbiddenMock.getCount()).toBe(1);
+
+    // Hanging mock server triggers timeout guard cleanly.
+    const slowMock = startMockServer(async () => {
+      await new Promise((done) => setTimeout(done, 250));
+      return new Response("{}", { status: 200 });
+    });
+    await expect(
+      callDecisions("gpt-6-luna", "prompt", {
+        env: { OPENAI_API_KEY: "sk-test" },
+        decisionsEndpoint: slowMock.url,
+        decisionsTimeoutMs: 25,
+        retry: { maxRetries: 0 },
+      }),
+    ).rejects.toThrow(/decisions timed out after 25ms/);
+  });
+
+  test("parses Retry-After seconds and clamps to maxDelayMs", () => {
+    expect(parseRetryAfterMs("2", 10_000)).toBe(2000);
+    expect(parseRetryAfterMs("30", 5000)).toBe(5000);
+    expect(parseRetryAfterMs("invalid", 5000)).toBeNull();
+    expect(parseRetryAfterMs(null, 5000)).toBeNull();
   });
 });
 
