@@ -46,22 +46,38 @@ jobs:
       - name: Run strict doctor checks
         run: bun run doctor
 
+      - name: Verify fixtures and results contain no PII or secrets
+        run: bun run scrub:check
+
+      - name: Verify canonical fixture lockfile
+        run: bun run lock-fixtures:verify
+
       - name: Run offline unit and shell integration tests
         run: bun test
 
       - name: Build runner and CLI bundles
         run: bun run build
 
-      - name: Smoke-test CLI, offline mock/replay, sampling, diff-prompts, inspector, export, stability, matrix, gate, history, metrics, and init dry-run
+      - name: Smoke-test CLI, offline mock/replay, sampling, diff-prompts, inspector, lockfile, scrubber, failures, scoring, bisect, export, stability, matrix, gate, history, metrics, and init dry-run
         run: |
           bun dist/cli.js --help
           bun run rescore
           bun dist/cli.js list-fixtures --json > /dev/null
           bun dist/cli.js show-fixture release-freeze --json > /dev/null
+          bun dist/cli.js lock-fixtures --verify --format json > /dev/null
+          bun dist/cli.js scrub --check --format json > /dev/null
           bun dist/cli.js diff-prompts fixture:default fixture:release-freeze --fixture release-freeze --format md > /dev/null
           bun dist/cli.js run --list-fixtures --tag ops,security --limit 2 --seed 42
           bun dist/cli.js run --models mock/judgment,mock/owner --fixture all --runs 2 --seed 42 --out /tmp/small-you-ci-base.jsonl
+          bun dist/cli.js run --models mock/owner --fixture all --runs 1 --seed 42 --out /tmp/small-you-ci-owner.jsonl
           bun dist/cli.js run --models "replay//tmp/small-you-ci-base.jsonl#mock/judgment?seed=42" --tag ops,security --filter "/freeze|triage/i" --limit 2 --seed 42 --runs 2 --out /tmp/small-you-ci-replay.jsonl
+          bun dist/cli.js analyze-failures test/results/combined-fixture-v2.jsonl --format md > /dev/null
+          bun dist/cli.js analyze-failures /tmp/small-you-ci-base.jsonl --model mock/owner --format json --fail-on-failures > /dev/null
+          bun dist/cli.js score --list-profiles --format json > /dev/null
+          bun dist/cli.js score /tmp/small-you-ci-owner.jsonl --profile strict-safety --format md --fail-on-threshold > /dev/null
+          bun dist/cli.js compare /tmp/small-you-ci-base.jsonl /tmp/small-you-ci-base.jsonl --scoring-profile default --format md > /dev/null
+          bun dist/cli.js bisect-runs test/results --format md > /dev/null
+          bun dist/cli.js bisect-runs test/results --format json --fail-on-regression > /dev/null
           bun dist/cli.js export /tmp/small-you-ci-base.jsonl --format csv --out /tmp/small-you-ci-export.csv
           bun dist/cli.js export /tmp/small-you-ci-base.jsonl --format jsonl --out /tmp/small-you-ci-export.jsonl
           bun dist/cli.js stability /tmp/small-you-ci-base.jsonl --confidence 0.95 --format md --fail-on-flaky

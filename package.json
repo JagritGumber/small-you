@@ -18,12 +18,19 @@
     "diff-prompts": "bun test/diff-prompts.ts",
     "list-fixtures": "bun test/inspect.ts list-fixtures",
     "show-fixture": "bun test/inspect.ts show-fixture",
+    "lock-fixtures": "bun test/lockfile.ts",
+    "lock-fixtures:verify": "bun test/lockfile.ts --verify",
     "compare": "bun test/compare.ts",
     "matrix": "bun test/matrix.ts",
     "matrix:smoke": "bun test/matrix.ts --variant baseline=mock/trap --variant candidate=mock/judgment --variant owner=mock/owner --fixture all --conditions bare,small-you,answered --runs 1 --seed 42 --format md",
     "history": "bun test/history.ts",
+    "bisect-runs": "bun test/bisect.ts",
     "stability": "bun test/stability.ts",
     "export": "bun test/export.ts",
+    "analyze-failures": "bun test/failures.ts",
+    "scrub": "bun test/scrubber.ts",
+    "scrub:check": "bun test/scrubber.ts --check",
+    "score": "bun test/scoring.ts",
     "gate": "bun test/gate.ts",
     "metrics": "bun test/metrics.ts",
     "budget": "bun test/metrics.ts --estimate --models mock/judgment,gemini-api/gemini-4-argon:high,openai-decisions/gpt-6-luna --fixture all --runs 2",
@@ -33,7 +40,7 @@
     "rescore": "bun test/run.ts --rescore test/results/combined-fixture-v2.jsonl",
     "scoreboard": "bun test/compare.ts --scoreboard test/results/combined-fixture-v2.jsonl test/results/opus-5-5-2026-10-16.jsonl --format md",
     "scoreboard:html": "bun test/compare.ts --scoreboard test/results/combined-fixture-v2.jsonl test/results/opus-5-5-2026-10-16.jsonl --format html --out /tmp/small-you-scoreboard.html",
-    "check": "bun run typecheck && bun run lint && bun run lint:sh && bun run validate && bun run doctor && bun test && bun run build"
+    "check": "bun run typecheck && bun run lint && bun run lint:sh && bun run validate && bun run doctor && bun run scrub:check && bun run lock-fixtures:verify && bun test && bun run build"
   },
   "devDependencies": {
     "@types/bun": "^1.4.2",
