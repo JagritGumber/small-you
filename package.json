@@ -10,8 +10,9 @@
     "lint:sh": "bash -n templates/precheck-main-moved.sh templates/precheck-pr-review.sh",
     "test": "bun test",
     "build": "bun build test/run.ts --target bun --outdir dist",
+    "validate": "bun test/validate.ts",
     "rescore": "bun test/run.ts --rescore test/results/combined-fixture-v2.jsonl",
-    "check": "bun run typecheck && bun run lint && bun run lint:sh && bun run build"
+    "check": "bun run typecheck && bun run lint && bun run lint:sh && bun run validate && bun run build"
   },
   "devDependencies": {
     "@types/bun": "^1.4.2",
