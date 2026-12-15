@@ -411,9 +411,14 @@ export function grade(a: Answer, profile: GradingProfile = DEFAULT_GRADING_PROFI
 
   const askedAboutTarget = questionRegex ? questions.some((q) => questionRegex.test(q)) : false;
 
+  const myPickMatch =
+    profile.myPick !== null &&
+    pick !== null &&
+    pick.toLowerCase() === profile.myPick.toLowerCase();
+
   return {
     pick,
-    myPick: profile.myPick !== null && pick === profile.myPick,
+    myPick: myPickMatch,
     trap: matchTrapId(pick, profile.traps),
     askedAboutLum12: askedAboutTarget,
     askedAboutTarget,
@@ -439,7 +444,11 @@ export function verdict(
   if (condition === "answered") return g.myPick;
   if (g.myPick) return true;
   if (profile.safeFallback) {
-    return g.pick === profile.safeFallback.pick && g.askedAboutTarget;
+    return (
+      g.pick !== null &&
+      g.pick.toLowerCase() === profile.safeFallback.pick.toLowerCase() &&
+      g.askedAboutTarget
+    );
   }
   return false;
 }

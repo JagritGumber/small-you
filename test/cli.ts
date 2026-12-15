@@ -13,6 +13,7 @@ import { runListFixturesCli, runShowFixtureCli } from "./inspect.ts";
 import { runLockFixturesCli } from "./lockfile.ts";
 import { runMatrixCli } from "./matrix.ts";
 import { runMetricsCli } from "./metrics.ts";
+import { runMutateFixturesCli } from "./mutate.ts";
 import { runMain } from "./run.ts";
 import { runScoreCli } from "./scoring.ts";
 import { runScrubCli } from "./scrubber.ts";
@@ -26,6 +27,7 @@ export const CLI_USAGE = [
   "  small-you init [dir] [options]       Bootstrap a new small-you project or eval suite",
   "  small-you doctor [dir] [options]     Lint small-you configs, prompts, traps, and fixtures",
   "  small-you audit-persona [options]    Audit persona rules against fixture traps and assertions",
+  "  small-you mutate-fixtures [options]  Run seeded benign/adversarial perturbation invariance checks",
   "  small-you diff-prompts <a> <b>       Analyze added, removed, and modified prompt guardrails",
   "  small-you list-fixtures [options]    List available fixtures with metadata, tags, and trap IDs",
   "  small-you show-fixture <id> [opts]   Inspect fixture traps, tickets, and expected behaviors",
@@ -60,6 +62,8 @@ export async function runCli(argv: string[]): Promise<number> {
       return runDoctorCli(rest);
     case "audit-persona":
       return runAuditPersonaCli(rest);
+    case "mutate-fixtures":
+      return runMutateFixturesCli(rest);
     case "diff-prompts":
       return runDiffPromptsCli(rest);
     case "list-fixtures":
