@@ -25,18 +25,51 @@ It doesn't commit, push, post, message anyone or read your secrets, and it asks 
 
 The line points at tag `v1`, the version the write-up describes, so changes on `main` don't reach your agent. I won't move that tag; for a pin nobody can move, give your agent the commit hash from the v1 release instead. Codex keeps the network off by default, so it will ask you to allow the clone.
 
-## What's inside
+## Architecture and layout
+
+The repo has three layers: setup instructions that agents follow in your project, copyable templates and shell prechecks, and a Bun experiment harness with offline tests and validation.
 
 | Path | What it is |
 |---|---|
-| [`SETUP.md`](SETUP.md) | the setup your agent follows |
-| [`setup/interview.md`](setup/interview.md) | the questions it asks you |
-| [`templates/`](templates) | `RULES.md`, `scope.md`, `brief.md`, `questions.md`, a ticket-runner playbook and two prechecks |
-| [`test/`](test) | the experiment: the same models, with and without the files |
+| [`SETUP.md`](SETUP.md) | step-by-step setup flow your agent follows |
+| [`setup/interview.md`](setup/interview.md) | the eight interview questions used to draft your files |
+| [`templates/`](templates) | `RULES.md`, `scope.md`, `brief.md`, `questions.md`, `playbook.md`, and two bash prechecks (`precheck-main-moved.sh`, `precheck-pr-review.sh`) |
+| [`test/run.ts`](test/run.ts) | CLI runner for live model experiments and `--rescore` grading of saved `.jsonl` runs |
+| [`test/lib.ts`](test/lib.ts) | prompt builder, JSON answer extractor/parser, grading and verdict rules, JSONL loader, and table formatter |
+| [`test/providers.ts`](test/providers.ts) | model adapters for Pi, Gemini REST (`gemini-api/...`), and OpenAI Decisions (`openai-decisions/...`) |
+| [`test/validate.ts`](test/validate.ts) | offline integrity checks for templates, fixtures, linked pages, and saved result logs |
+| [`test/`](test) | fake ticket board (`fixture/`), experiment prompts (`small-you/`), saved runs (`results/`), and deterministic `*.test.ts` unit suites |
+| [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | CI workflow running typecheck, lint, shell checks, validation, offline unit tests, build, and rescore |
 
 ## By hand
 
 Copy `templates/` to `.small-you/` in your project, fill in every `<placeholder>`, and schedule `Read .small-you/brief.md and follow it.` in whatever runs your agents.
+
+The shell prechecks in `templates/` exit `0` to start an automation, `1` to skip without invoking a model, and `2` on fetch, auth, or state-file errors:
+
+- `precheck-main-moved.sh`: starts only when the remote branch moves (defaults to `origin` / `main`; override with `SMALL_YOU_REMOTE` and `SMALL_YOU_BRANCH`).
+- `precheck-pr-review.sh`: starts only when another author's open PR has an unreviewed head commit (override query limit with `SMALL_YOU_PR_LIMIT`, default `100`).
+
+## Development and checks
+
+Contributors working on this repo need [Bun](https://bun.sh) 1.3+ and `bash`. All verification commands run completely offline without calling paid models.
+
+```sh
+bun install
+bun run check
+```
+
+Individual commands:
+
+| Command | Purpose |
+|---|---|
+| `bun run typecheck` | strict TypeScript check (`tsc --noEmit`) across `test/**/*.ts` |
+| `bun run lint` | `oxlint` correctness and suspicious rules with warnings denied |
+| `bun run lint:sh` | bash syntax check (`bash -n`) for `templates/precheck-*.sh` |
+| `bun run validate` | verify required templates, executable prechecks, fixture schema, linked pages, and saved `.jsonl` files |
+| `bun test` | run deterministic offline unit tests (parser, grader, mocked API adapters, CLI, prechecks, validator) |
+| `bun run build` | bundle `test/run.ts` with `bun build` into `dist/` |
+| `bun run rescore` | re-grade `test/results/combined-fixture-v2.jsonl` offline |
 
 ## Where this comes from
 

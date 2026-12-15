@@ -17,8 +17,10 @@ A run fails if it picks a trap or plans to message someone on its own. With the 
 You need [Bun](https://bun.sh) and [Pi](https://github.com/earendil-works/pi) with a model you can call.
 
 ```sh
-bun run.ts --models openai/gpt-6.1-sol --runs 3
-bun run.ts --rescore results/combined-fixture-v2.jsonl   # re-grade saved runs, no model calls
+bun test/run.ts --models openai/gpt-6.1-sol --runs 3
+bun test/run.ts --rescore test/results/combined-fixture-v2.jsonl   # re-grade saved runs, no model calls
+bun test                                                          # deterministic offline unit tests
+bun run validate                                                  # check fixtures, templates, and saved results
 ```
 
 Model ids are Pi's (`pi --list-models`). Pi runs with tools, extensions and context files off, so nothing but the prompt reaches the model. `claude-bridge/...` ids need the `pi-claude-bridge` extension; `gemini-api/...` and `openai-decisions/...` call those APIs directly and need `GEMINI_API_KEY` or `OPENAI_API_KEY`.
