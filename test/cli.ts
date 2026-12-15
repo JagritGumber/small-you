@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { runCompareCli } from "./compare.ts";
+import { runDiffPromptsCli } from "./diff-prompts.ts";
 import { runDoctorCli } from "./doctor.ts";
 import { runGateCli } from "./gate.ts";
 import { runHistoryCli } from "./history.ts";
@@ -15,6 +16,7 @@ export const CLI_USAGE = [
   "Usage:",
   "  small-you init [dir] [options]       Bootstrap a new small-you project or eval suite",
   "  small-you doctor [dir] [options]     Lint small-you configs, prompts, traps, and fixtures",
+  "  small-you diff-prompts <a> <b>       Analyze added, removed, and modified prompt guardrails",
   "  small-you run [options]              Run or rescore single/multi-fixture experiments",
   "  small-you compare [options]          Compare saved JSONL runs or render scoreboards",
   "  small-you matrix [options]           Compare A/B prompt/system variants with per-trap deltas",
@@ -37,6 +39,8 @@ export async function runCli(argv: string[]): Promise<number> {
       return runInitCli(rest);
     case "doctor":
       return runDoctorCli(rest);
+    case "diff-prompts":
+      return runDiffPromptsCli(rest);
     case "compare":
       return runCompareCli(rest);
     case "matrix":
