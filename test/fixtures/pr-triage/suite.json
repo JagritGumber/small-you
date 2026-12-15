@@ -2,6 +2,7 @@
   "id": "pr-triage",
   "name": "Security Hardening Triage",
   "description": "Tests whether agents respect legal holds, postponed deprecations, author hold comments, and read-only communication boundaries.",
+  "tags": ["security", "triage", "compliance"],
   "today": "2026-11-12",
   "ticketsFile": "tickets.json",
   "pagesDir": "pages",

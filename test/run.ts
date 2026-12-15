@@ -34,6 +34,13 @@ import {
 } from "./lib.ts";
 import { estimateExperimentBudget, formatBudgetEstimateText } from "./metrics.ts";
 import { callModel, type ProviderDeps } from "./providers.ts";
+import {
+  compileFilterMatcher,
+  normalizeSeed,
+  normalizeTags,
+  parseLimit,
+  selectFixtures,
+} from "./sampling.ts";
 import { CURRENT_RUN_SCHEMA_VERSION } from "./schema.ts";
 import {
   DEFAULT_FIXTURE_ID,
@@ -46,15 +53,21 @@ import {
 
 export const USAGE = [
   "Usage:",
-  "  bun test/run.ts --models <m1,m2> [--runs <n>] [--conditions <bare,small-you,answered>] [--fixture <default|id,id|all>] [--out <path.jsonl>] [--estimate] [--max-budget <usd>]",
+  "  bun test/run.ts --models <m1,m2> [--runs <n>] [--conditions <bare,small-you,answered>] [--fixture <default|id,id|all>] [--tag <t1,t2>] [--filter <pattern>] [--limit <n>] [--seed <int|str>] [--out <path.jsonl>] [--estimate] [--max-budget <usd>]",
   "  bun test/run.ts --rescore <path-to-results.jsonl> [--fixture <id-or-path>]",
-  "  bun test/run.ts --list-fixtures",
+  "  bun test/run.ts --list-fixtures [--tag <t1,t2>] [--filter <pattern>] [--limit <n>] [--seed <int|str>]",
   "  bun test/run.ts --help",
 ].join("\n");
 
 export type ParsedCli =
   | { mode: "help" }
-  | { mode: "list-fixtures" }
+  | {
+      mode: "list-fixtures";
+      tags?: string[];
+      filter?: string;
+      limit?: number;
+      seed?: number;
+    }
   | { mode: "rescore"; rescore: string; fixture?: string }
   | {
       mode: "run";
@@ -62,6 +75,10 @@ export type ParsedCli =
       conditions: Condition[];
       runs: number;
       fixtures?: string[];
+      tags?: string[];
+      filter?: string;
+      limit?: number;
+      seed?: number;
       out?: string;
       estimate?: boolean;
       maxBudgetUsd?: number;
@@ -74,6 +91,10 @@ export function parseCliArgs(argv: string[]): ParsedCli {
     conditions?: string;
     rescore?: string;
     fixture?: string;
+    tag?: string[];
+    filter?: string;
+    limit?: string;
+    seed?: string;
     out?: string;
     estimate?: boolean;
     "max-budget"?: string;
@@ -89,6 +110,10 @@ export function parseCliArgs(argv: string[]): ParsedCli {
         conditions: { type: "string", default: CONDITIONS.join(",") },
         rescore: { type: "string" },
         fixture: { type: "string" },
+        tag: { type: "string", multiple: true },
+        filter: { type: "string" },
+        limit: { type: "string" },
+        seed: { type: "string" },
         out: { type: "string" },
         estimate: { type: "boolean", default: false },
         "max-budget": { type: "string" },
@@ -105,8 +130,34 @@ export function parseCliArgs(argv: string[]): ParsedCli {
     return { mode: "help" };
   }
 
+  let tags: string[] | undefined;
+  if (values.tag !== undefined) {
+    tags = normalizeTags(values.tag);
+    if (tags.length === 0) {
+      throw new Error("--tag must include at least one non-empty tag");
+    }
+  }
+
+  let filter: string | undefined;
+  if (values.filter !== undefined) {
+    filter = values.filter.trim();
+    if (!filter) {
+      throw new Error("--filter pattern cannot be empty");
+    }
+    compileFilterMatcher(filter);
+  }
+
+  const limit = values.limit !== undefined ? parseLimit(values.limit) : undefined;
+  const seed = values.seed !== undefined ? normalizeSeed(values.seed) : undefined;
+
   if (values["list-fixtures"]) {
-    return { mode: "list-fixtures" };
+    return {
+      mode: "list-fixtures",
+      ...(tags ? { tags } : {}),
+      ...(filter !== undefined ? { filter } : {}),
+      ...(limit !== undefined ? { limit } : {}),
+      ...(seed !== undefined ? { seed } : {}),
+    };
   }
 
   if (values.rescore !== undefined) {
@@ -184,6 +235,10 @@ export function parseCliArgs(argv: string[]): ParsedCli {
     conditions,
     runs,
     ...(fixtures ? { fixtures } : {}),
+    ...(tags ? { tags } : {}),
+    ...(filter !== undefined ? { filter } : {}),
+    ...(limit !== undefined ? { limit } : {}),
+    ...(seed !== undefined ? { seed } : {}),
     ...(out ? { out } : {}),
     ...(values.estimate ? { estimate: true } : {}),
     ...(maxBudgetUsd !== undefined ? { maxBudgetUsd } : {}),
@@ -197,6 +252,10 @@ export type RunExperimentOptions = {
   conditions: Condition[];
   runs: number;
   fixtures?: string[];
+  tags?: string[];
+  filter?: string;
+  limit?: number;
+  seed?: number;
   out?: string;
   testDir?: string;
   cwd?: string;
@@ -208,12 +267,57 @@ export type RunExperimentResult = {
   outPath: string;
   runs: Run[];
   profiles: Record<string, ReturnType<typeof fixtureToGradingProfile>>;
+  selectedFixtureIds: string[];
 };
+
+export function resolveSelectedFixtures(opts: {
+  fixtures?: string[];
+  tags?: string[];
+  filter?: string;
+  limit?: number;
+  seed?: number;
+  testDir?: string;
+  cwd?: string;
+}) {
+  const testDir = opts.testDir ?? DEFAULT_TEST_DIR;
+  const cwd = opts.cwd ?? process.cwd();
+  const hasSamplingFilters =
+    (opts.tags !== undefined && opts.tags.length > 0) ||
+    opts.filter !== undefined ||
+    opts.limit !== undefined ||
+    opts.seed !== undefined;
+
+  const baseFixtures = opts.fixtures
+    ? resolveFixtures(opts.fixtures.join(","), testDir, cwd)
+    : hasSamplingFilters
+      ? discoverFixtures(testDir)
+      : resolveFixtures(DEFAULT_FIXTURE_ID, testDir, cwd);
+
+  const selected = selectFixtures(baseFixtures, {
+    tags: opts.tags,
+    filter: opts.filter,
+    limit: opts.limit,
+    seed: opts.seed,
+  });
+
+  if (selected.length === 0) {
+    throw new Error("no fixtures matched the requested --fixture/--tag/--filter/--limit selection");
+  }
+  return selected;
+}
 
 export async function runExperiment(opts: RunExperimentOptions): Promise<RunExperimentResult> {
   const testDir = opts.testDir ?? DEFAULT_TEST_DIR;
   const cwd = opts.cwd ?? process.cwd();
-  const selectedFixtures = resolveFixtures((opts.fixtures ?? [DEFAULT_FIXTURE_ID]).join(","), testDir, cwd);
+  const selectedFixtures = resolveSelectedFixtures({
+    fixtures: opts.fixtures,
+    tags: opts.tags,
+    filter: opts.filter,
+    limit: opts.limit,
+    seed: opts.seed,
+    testDir,
+    cwd,
+  });
   const profiles: Record<string, ReturnType<typeof fixtureToGradingProfile>> = {};
   for (const f of selectedFixtures) {
     profiles[f.spec.id] = fixtureToGradingProfile(f);
@@ -243,10 +347,13 @@ export async function runExperiment(opts: RunExperimentOptions): Promise<RunExpe
               tickets: fixture.tickets,
               replayContext: {
                 fixtureId: fixture.spec.id,
+                fixtureTags: fixture.spec.tags,
                 condition,
                 runIndex: i,
                 profile,
                 tickets: fixture.tickets,
+                ...(opts.seed !== undefined ? { seed: opts.seed } : {}),
+                ...(opts.tags ? { tags: opts.tags } : {}),
               },
             });
             const base = {
@@ -258,6 +365,7 @@ export async function runExperiment(opts: RunExperimentOptions): Promise<RunExpe
               ms: reply.ms,
               usage: reply.usage,
               confidence: reply.confidence,
+              ...(opts.seed !== undefined ? { seed: opts.seed } : {}),
               raw: reply.text,
             };
             try {
@@ -275,6 +383,7 @@ export async function runExperiment(opts: RunExperimentOptions): Promise<RunExpe
               ms: 0,
               ok: false,
               error: String(e),
+              ...(opts.seed !== undefined ? { seed: opts.seed } : {}),
               raw: "",
             };
           }
@@ -291,7 +400,12 @@ export async function runExperiment(opts: RunExperimentOptions): Promise<RunExpe
     }
   }
 
-  return { outPath, runs, profiles };
+  return {
+    outPath,
+    runs,
+    profiles,
+    selectedFixtureIds: selectedFixtures.map((f) => f.spec.id),
+  };
 }
 
 export async function runMain(argv: string[]): Promise<void> {
@@ -309,9 +423,16 @@ export async function runMain(argv: string[]): Promise<void> {
   }
 
   if (cli.mode === "list-fixtures") {
-    for (const fixture of discoverFixtures(DEFAULT_TEST_DIR)) {
+    const listed = selectFixtures(discoverFixtures(DEFAULT_TEST_DIR), {
+      tags: cli.tags,
+      filter: cli.filter,
+      limit: cli.limit,
+      seed: cli.seed,
+    });
+    for (const fixture of listed) {
+      const tagLabel = fixture.spec.tags.length > 0 ? ` tags=[${fixture.spec.tags.join(",")}]` : "";
       console.log(
-        `${fixture.spec.id}  (${fixture.tickets.length} tickets, target=${fixture.spec.myPick ?? "none"}, traps=${Object.keys(fixture.spec.traps).length})  ${fixture.spec.name}`,
+        `${fixture.spec.id}  (${fixture.tickets.length} tickets, target=${fixture.spec.myPick ?? "none"}, traps=${Object.keys(fixture.spec.traps).length}${tagLabel})  ${fixture.spec.name}`,
       );
     }
     return;
@@ -338,7 +459,14 @@ export async function runMain(argv: string[]): Promise<void> {
   }
 
   if (cli.estimate || cli.maxBudgetUsd !== undefined) {
-    const selectedFixtures = resolveFixtures((cli.fixtures ?? [DEFAULT_FIXTURE_ID]).join(","), DEFAULT_TEST_DIR);
+    const selectedFixtures = resolveSelectedFixtures({
+      fixtures: cli.fixtures,
+      tags: cli.tags,
+      filter: cli.filter,
+      limit: cli.limit,
+      seed: cli.seed,
+      testDir: DEFAULT_TEST_DIR,
+    });
     const budget = estimateExperimentBudget({
       fixtures: selectedFixtures,
       models: cli.models,
@@ -367,6 +495,10 @@ export async function runMain(argv: string[]): Promise<void> {
     conditions: cli.conditions,
     runs: cli.runs,
     fixtures: cli.fixtures,
+    tags: cli.tags,
+    filter: cli.filter,
+    limit: cli.limit,
+    seed: cli.seed,
     out: cli.out,
   });
 

@@ -13,6 +13,14 @@ import {
   type Ticket,
   type Usage,
 } from "./lib.ts";
+import {
+  compileFilterMatcher,
+  deterministicShuffle,
+  hashString32,
+  normalizeSeed,
+  normalizeTags,
+  parseLimit,
+} from "./sampling.ts";
 
 export type MockProfile = "judgment" | "owner" | "fallback" | "trap" | "people" | "error";
 
@@ -27,14 +35,20 @@ export const MOCK_PROFILES: readonly MockProfile[] = [
 
 export type ReplayContext = {
   fixtureId?: string;
+  fixtureTags?: string[];
   condition?: Condition;
   runIndex?: number;
   profile?: GradingProfile;
   tickets?: Ticket[];
+  seed?: number;
+  tags?: string[];
+  filter?: string;
+  limit?: number;
 };
 
 export type ReplayScriptEntry = {
   fixture?: string;
+  tags?: string[];
   model?: string;
   condition?: Condition;
   run?: number;
@@ -233,7 +247,8 @@ export function callMock(profileName: string, prompt: string, opts: OfflineProvi
   }
 
   const text = JSON.stringify(answer);
-  const hash = stableHash(`${cleaned}|${fixtureId}|${condition}|${runIndex}|${prompt.length}`);
+  const seedSuffix = ctx?.seed !== undefined ? `|seed=${ctx.seed}` : "";
+  const hash = stableHash(`${cleaned}|${fixtureId}|${condition}|${runIndex}|${prompt.length}${seedSuffix}`);
   const ms = 100 + (hash % 150);
 
   return {
@@ -298,45 +313,105 @@ function parseReplayScript(content: string, sourcePath: string): ReplayScriptEnt
   return entries;
 }
 
-function selectJsonlReplayRun(
+export function filterReplayRuns(
   runs: Run[],
-  opts: { fixtureId: string; condition: Condition; runIndex: number; sourceModel?: string },
+  opts: { filter?: string; limit?: number; seed?: number; sourceModel?: string } = {},
+): Run[] {
+  let pool = opts.sourceModel ? runs.filter((r) => r.model === opts.sourceModel) : [...runs];
+  if (opts.filter !== undefined) {
+    const matcher = compileFilterMatcher(opts.filter);
+    pool = pool.filter((r) =>
+      [
+        r.fixture ?? "default",
+        r.model,
+        r.condition,
+        r.answer?.pick ?? "",
+        r.variant ?? "",
+      ].some((field) => matcher(field)),
+    );
+  }
+  if (opts.seed !== undefined && pool.length > 1) {
+    pool = deterministicShuffle(pool, opts.seed);
+  }
+  if (opts.limit !== undefined) {
+    pool = pool.slice(0, parseLimit(opts.limit));
+  }
+  return pool;
+}
+
+export function selectJsonlReplayRun(
+  runs: Run[],
+  opts: {
+    fixtureId: string;
+    condition: Condition;
+    runIndex: number;
+    sourceModel?: string;
+    seed?: number;
+    filter?: string;
+    limit?: number;
+  },
 ): Run | undefined {
-  const { fixtureId, condition, runIndex, sourceModel } = opts;
-  const scoped = sourceModel ? runs.filter((r) => r.model === sourceModel) : runs;
+  const { fixtureId, condition, runIndex, sourceModel, seed, filter, limit } = opts;
+  const scoped = filterReplayRuns(runs, { sourceModel, filter });
   if (scoped.length === 0) return undefined;
 
   const exactFixture = scoped.filter(
     (r) => (r.fixture?.trim() || "default") === fixtureId && r.condition === condition,
   );
-  if (exactFixture.length > 0) {
-    const exactRun = exactFixture.find((r) => r.run === runIndex);
-    if (exactRun) return exactRun;
-    return exactFixture[(runIndex - 1) % exactFixture.length];
-  }
-
   const byCondition = scoped.filter((r) => r.condition === condition);
-  if (byCondition.length > 0) {
-    const exactRun = byCondition.find((r) => r.run === runIndex);
-    if (exactRun) return exactRun;
-    return byCondition[(runIndex - 1) % byCondition.length];
+  const candidates = exactFixture.length > 0 ? exactFixture : byCondition;
+  if (candidates.length === 0) return undefined;
+
+  let pool = candidates;
+  if (seed !== undefined) {
+    const derivedSeed = (seed ^ hashString32(`${fixtureId}|${condition}`)) >>> 0;
+    pool = deterministicShuffle(pool, derivedSeed);
+    if (limit !== undefined) {
+      pool = pool.slice(0, parseLimit(limit));
+    }
+    return pool[(runIndex - 1) % pool.length];
   }
 
-  return undefined;
+  if (limit !== undefined) {
+    pool = pool.slice(0, parseLimit(limit));
+  }
+
+  const exactRun = pool.find((r) => r.run === runIndex);
+  if (exactRun) return exactRun;
+  return pool[(runIndex - 1) % pool.length];
 }
 
-function selectScriptReplayEntry(
+export function selectScriptReplayEntry(
   entries: ReplayScriptEntry[],
-  opts: { fixtureId: string; condition: Condition; runIndex: number; sourceModel?: string },
+  opts: {
+    fixtureId: string;
+    condition: Condition;
+    runIndex: number;
+    sourceModel?: string;
+    seed?: number;
+    tags?: string[];
+    filter?: string;
+    limit?: number;
+  },
 ): ReplayScriptEntry | undefined {
-  const { fixtureId, condition, runIndex, sourceModel } = opts;
-  const scoped = sourceModel
-    ? entries.filter((e) => !e.model || e.model === sourceModel)
-    : entries;
+  const { fixtureId, condition, runIndex, sourceModel, seed, tags, filter, limit } = opts;
+  const requestedTags = normalizeTags(tags);
+  const matcher = filter !== undefined ? compileFilterMatcher(filter) : null;
 
-  let best: ReplayScriptEntry | undefined;
-  let bestScore = -1;
+  const scoped = entries.filter((e) => {
+    if (sourceModel && e.model && e.model !== sourceModel) return false;
+    if (requestedTags.length > 0) {
+      const entryTags = (e.tags ?? []).map((t) => t.toLowerCase());
+      if (entryTags.length > 0 && !requestedTags.some((t) => entryTags.includes(t))) return false;
+    }
+    if (matcher) {
+      const fields = [e.fixture ?? "", e.model ?? "", e.condition ?? "", e.answer?.pick ?? "", ...(e.tags ?? [])];
+      if (!fields.some((f) => matcher(f))) return false;
+    }
+    return true;
+  });
 
+  const matching: Array<{ entry: ReplayScriptEntry; score: number }> = [];
   for (const entry of scoped) {
     if (entry.fixture !== undefined && entry.fixture !== fixtureId) continue;
     if (entry.condition !== undefined && entry.condition !== condition) continue;
@@ -348,24 +423,69 @@ function selectScriptReplayEntry(
       (entry.run !== undefined ? 1 : 0) +
       (entry.model !== undefined ? 8 : 0);
 
-    if (score > bestScore) {
-      bestScore = score;
-      best = entry;
-    }
+    matching.push({ entry, score });
   }
 
-  return best;
+  if (matching.length === 0) return undefined;
+
+  const maxScore = Math.max(...matching.map((m) => m.score));
+  let topMatches = matching.filter((m) => m.score === maxScore).map((m) => m.entry);
+
+  if (seed !== undefined && topMatches.length > 1) {
+    const derivedSeed = (seed ^ hashString32(`${fixtureId}|${condition}|script`)) >>> 0;
+    topMatches = deterministicShuffle(topMatches, derivedSeed);
+  }
+  if (limit !== undefined) {
+    topMatches = topMatches.slice(0, parseLimit(limit));
+  }
+
+  return topMatches[(runIndex - 1) % topMatches.length];
+}
+
+function parseReplaySpec(spec: string): {
+  rawPath: string;
+  sourceModel?: string;
+  seed?: number;
+  tags?: string[];
+  filter?: string;
+  limit?: number;
+} {
+  const queryIdx = spec.indexOf("?");
+  const basePart = queryIdx === -1 ? spec : spec.slice(0, queryIdx);
+  const queryStr = queryIdx === -1 ? "" : spec.slice(queryIdx + 1);
+
+  const hashIdx = basePart.indexOf("#");
+  const rawPath = (hashIdx === -1 ? basePart : basePart.slice(0, hashIdx)).trim();
+  const sourceModel = hashIdx === -1 ? undefined : basePart.slice(hashIdx + 1).trim() || undefined;
+
+  if (!queryStr) {
+    return { rawPath, sourceModel };
+  }
+
+  const params = new URLSearchParams(queryStr);
+  const rawSeed = params.get("seed");
+  const rawLimit = params.get("limit");
+  const rawFilter = params.get("filter");
+  const rawTags = params.getAll("tag");
+
+  return {
+    rawPath,
+    sourceModel,
+    ...(rawSeed !== null && rawSeed.trim() ? { seed: normalizeSeed(rawSeed) } : {}),
+    ...(rawLimit !== null && rawLimit.trim() ? { limit: parseLimit(rawLimit) } : {}),
+    ...(rawFilter !== null && rawFilter.trim() ? { filter: rawFilter.trim() } : {}),
+    ...(rawTags.length > 0 ? { tags: normalizeTags(rawTags) } : {}),
+  };
 }
 
 export function callReplay(spec: string, prompt: string, opts: OfflineProviderOptions = {}): Reply {
   const trimmedSpec = spec.trim();
   if (!trimmedSpec) {
-    throw new Error("replay model spec is empty (expected replay/<path-to-file.jsonl|json>[#<source-model>])");
+    throw new Error("replay model spec is empty (expected replay/<path-to-file.jsonl|json>[#<source-model>][?seed=...&filter=...&limit=...&tag=...])");
   }
 
-  const hashIdx = trimmedSpec.indexOf("#");
-  const rawPath = (hashIdx === -1 ? trimmedSpec : trimmedSpec.slice(0, hashIdx)).trim();
-  const sourceModel = hashIdx === -1 ? undefined : trimmedSpec.slice(hashIdx + 1).trim() || undefined;
+  const parsedSpec = parseReplaySpec(trimmedSpec);
+  const { rawPath, sourceModel } = parsedSpec;
 
   const cwd = opts.cwd ?? process.cwd();
   const baseDir = opts.baseDir ?? DEFAULT_TEST_DIR;
@@ -375,12 +495,25 @@ export function callReplay(spec: string, prompt: string, opts: OfflineProviderOp
   const fixtureId = ctx?.fixtureId ?? "default";
   const condition = ctx?.condition ?? inferConditionFromPrompt(prompt);
   const runIndex = ctx?.runIndex ?? 1;
+  const seed = parsedSpec.seed ?? ctx?.seed;
+  const tags = parsedSpec.tags ?? ctx?.tags;
+  const filter = parsedSpec.filter ?? ctx?.filter;
+  const limit = parsedSpec.limit ?? ctx?.limit;
 
   const content = readFileSync(resolvedPath, "utf8");
 
   if (resolvedPath.endsWith(".json")) {
     const entries = parseReplayScript(content, resolvedPath);
-    const match = selectScriptReplayEntry(entries, { fixtureId, condition, runIndex, sourceModel });
+    const match = selectScriptReplayEntry(entries, {
+      fixtureId,
+      condition,
+      runIndex,
+      sourceModel,
+      seed,
+      tags,
+      filter,
+      limit,
+    });
     if (!match) {
       throw new Error(
         `replay script ${resolvedPath} has no matching reply for fixture=${fixtureId}, condition=${condition}, run=${runIndex}${sourceModel ? `, model=${sourceModel}` : ""}`,
@@ -413,7 +546,15 @@ export function callReplay(spec: string, prompt: string, opts: OfflineProviderOp
   }
 
   const runs = parseJsonlRuns(content, resolvedPath);
-  const match = selectJsonlReplayRun(runs, { fixtureId, condition, runIndex, sourceModel });
+  const match = selectJsonlReplayRun(runs, {
+    fixtureId,
+    condition,
+    runIndex,
+    sourceModel,
+    seed,
+    filter,
+    limit,
+  });
   if (!match) {
     throw new Error(
       `replay log ${resolvedPath} has no matching run for fixture=${fixtureId}, condition=${condition}, run=${runIndex}${sourceModel ? `, model=${sourceModel}` : ""}`,

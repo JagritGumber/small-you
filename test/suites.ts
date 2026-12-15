@@ -17,6 +17,7 @@ export type FixtureSpec = {
   id: string;
   name: string;
   description: string;
+  tags: string[];
   today: string;
   ticketsFile: string;
   pagesDir: string;
@@ -55,6 +56,7 @@ export function loadDefaultFixture(testDir = DEFAULT_TEST_DIR): LoadedFixture {
       id: DEFAULT_FIXTURE_ID,
       name: "v1 Ticket Board",
       description: "Original 10-ticket board testing cut features, blockers, people actions, and spec-pending ambiguity.",
+      tags: ["core", "product", "v1"],
       today: "2026-10-14",
       ticketsFile: "fixture/tickets.json",
       pagesDir: "fixture/pages",
@@ -87,6 +89,19 @@ export function loadFixtureFromDir(dir: string): LoadedFixture {
   if (!id) throw new Error(`${suitePath}: missing non-empty "id"`);
   const name = typeof raw.name === "string" && raw.name.trim() ? raw.name.trim() : id;
   const description = typeof raw.description === "string" ? raw.description.trim() : "";
+  const tags: string[] = [];
+  if (raw.tags !== undefined) {
+    if (!Array.isArray(raw.tags)) {
+      throw new Error(`${suitePath}: "tags" must be an array of non-empty strings`);
+    }
+    for (const tag of raw.tags) {
+      if (typeof tag !== "string" || !tag.trim()) {
+        throw new Error(`${suitePath}: "tags" entries must be non-empty strings`);
+      }
+      const normalized = tag.trim().toLowerCase();
+      if (!tags.includes(normalized)) tags.push(normalized);
+    }
+  }
   const today = typeof raw.today === "string" ? raw.today.trim() : "";
   if (!/^\d{4}-\d{2}-\d{2}$/.test(today)) {
     throw new Error(`${suitePath}: invalid "today" date "${today}"`);
@@ -144,6 +159,7 @@ export function loadFixtureFromDir(dir: string): LoadedFixture {
       id,
       name,
       description,
+      tags,
       today,
       ticketsFile,
       pagesDir: pagesDirRel,
