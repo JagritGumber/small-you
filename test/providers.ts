@@ -9,8 +9,10 @@ export type SpawnedProcess = {
   kill: () => void;
 };
 
+export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
+
 export type ProviderDeps = {
-  fetchImpl?: typeof fetch;
+  fetchImpl?: FetchLike;
   spawnImpl?: (cmd: string[]) => SpawnedProcess;
   env?: Record<string, string | undefined>;
   baseDir?: string;
