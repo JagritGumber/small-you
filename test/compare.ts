@@ -12,10 +12,17 @@ import {
   type GradingProfile,
   type Run,
 } from "./lib.ts";
+import {
+  formatComparisonGithubSummary,
+  formatComparisonJunitXml,
+  formatScoreboardGithubSummary,
+  formatScoreboardJunitXml,
+  writeGithubStepSummary,
+} from "./reporters.ts";
 import { resolveRescorePath } from "./run.ts";
 import { DEFAULT_FIXTURE_ID, buildGradingProfileMap } from "./suites.ts";
 
-export type OutputFormat = "markdown" | "json" | "text";
+export type OutputFormat = "markdown" | "json" | "text" | "github" | "junit";
 
 export type CellMetrics = {
   fixture: string;
@@ -463,8 +470,8 @@ export function formatScoreboardText(report: ScoreboardReport): string {
 
 export const COMPARE_USAGE = [
   "Usage:",
-  "  bun test/compare.ts <baseline.jsonl> <candidate.jsonl> [--format markdown|json|text] [--out <path>] [--fail-on-regression]",
-  "  bun test/compare.ts --scoreboard <file1.jsonl> [file2.jsonl ...] [--format markdown|json|text] [--out <path>]",
+  "  bun test/compare.ts <baseline.jsonl> <candidate.jsonl> [--format markdown|json|text|github|junit] [--out <path>] [--junit-out <path>] [--github-summary] [--github-summary-out <path>] [--fail-on-regression]",
+  "  bun test/compare.ts --scoreboard <file1.jsonl> [file2.jsonl ...] [--format markdown|json|text|github|junit] [--out <path>] [--junit-out <path>] [--github-summary] [--github-summary-out <path>]",
   "  bun test/compare.ts --help",
 ].join("\n");
 
@@ -476,6 +483,9 @@ export type ParsedCompareCli =
       candidate: string;
       format: OutputFormat;
       out?: string;
+      junitOut?: string;
+      githubSummary?: boolean;
+      githubSummaryOut?: string;
       failOnRegression: boolean;
     }
   | {
@@ -483,6 +493,9 @@ export type ParsedCompareCli =
       files: string[];
       format: OutputFormat;
       out?: string;
+      junitOut?: string;
+      githubSummary?: boolean;
+      githubSummaryOut?: string;
     };
 
 function normalizeFormat(raw: string): OutputFormat {
@@ -490,7 +503,9 @@ function normalizeFormat(raw: string): OutputFormat {
   if (lower === "md" || lower === "markdown") return "markdown";
   if (lower === "json") return "json";
   if (lower === "text" || lower === "table") return "text";
-  throw new Error(`unknown --format "${raw}" (expected: markdown, json, text)`);
+  if (lower === "github" || lower === "github-summary" || lower === "gha") return "github";
+  if (lower === "junit" || lower === "xml") return "junit";
+  throw new Error(`unknown --format "${raw}" (expected: markdown, json, text, github, junit)`);
 }
 
 export function parseCompareArgs(argv: string[]): ParsedCompareCli {
@@ -498,6 +513,9 @@ export function parseCompareArgs(argv: string[]): ParsedCompareCli {
     values: {
       format?: string;
       out?: string;
+      "junit-out"?: string;
+      "github-summary"?: boolean;
+      "github-summary-out"?: string;
       scoreboard?: boolean;
       "fail-on-regression"?: boolean;
       help?: boolean;
@@ -511,6 +529,9 @@ export function parseCompareArgs(argv: string[]): ParsedCompareCli {
       options: {
         format: { type: "string", default: "markdown" },
         out: { type: "string" },
+        "junit-out": { type: "string" },
+        "github-summary": { type: "boolean", default: false },
+        "github-summary-out": { type: "string" },
         scoreboard: { type: "boolean", default: false },
         "fail-on-regression": { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
@@ -524,6 +545,15 @@ export function parseCompareArgs(argv: string[]): ParsedCompareCli {
 
   const format = normalizeFormat(parsed.values.format ?? "markdown");
   const out = parsed.values.out?.trim() || undefined;
+  const junitOut = parsed.values["junit-out"]?.trim() || undefined;
+  const githubSummary = parsed.values["github-summary"] ? true : undefined;
+  const githubSummaryOut = parsed.values["github-summary-out"]?.trim() || undefined;
+
+  const extraExports = {
+    ...(junitOut ? { junitOut } : {}),
+    ...(githubSummary ? { githubSummary } : {}),
+    ...(githubSummaryOut ? { githubSummaryOut } : {}),
+  };
 
   if (parsed.values.scoreboard) {
     if (parsed.positionals.length === 0) {
@@ -534,6 +564,7 @@ export function parseCompareArgs(argv: string[]): ParsedCompareCli {
       files: parsed.positionals,
       format,
       out,
+      ...extraExports,
     };
   }
 
@@ -547,6 +578,7 @@ export function parseCompareArgs(argv: string[]): ParsedCompareCli {
     candidate: parsed.positionals[1]!,
     format,
     out,
+    ...extraExports,
     failOnRegression: Boolean(parsed.values["fail-on-regression"]),
   };
 }
@@ -581,11 +613,21 @@ export function runCompareCli(argv: string[]): number {
         ? formatScoreboardJson(board)
         : cli.format === "text"
           ? formatScoreboardText(board)
-          : formatScoreboardMarkdown(board);
+          : cli.format === "github"
+            ? formatScoreboardGithubSummary(board)
+            : cli.format === "junit"
+              ? formatScoreboardJunitXml(board)
+              : formatScoreboardMarkdown(board);
     if (cli.out) {
       writeFileSync(cli.out, rendered + "\n");
     } else {
       console.log(rendered);
+    }
+    if (cli.junitOut) {
+      writeFileSync(cli.junitOut, formatScoreboardJunitXml(board) + "\n");
+    }
+    if (cli.githubSummary || cli.githubSummaryOut) {
+      writeGithubStepSummary(formatScoreboardGithubSummary(board), cli.githubSummaryOut);
     }
     return 0;
   }
@@ -606,12 +648,22 @@ export function runCompareCli(argv: string[]): number {
       ? formatComparisonJson(cmp)
       : cli.format === "text"
         ? formatComparisonText(cmp)
-        : formatComparisonMarkdown(cmp);
+        : cli.format === "github"
+          ? formatComparisonGithubSummary(cmp)
+          : cli.format === "junit"
+            ? formatComparisonJunitXml(cmp)
+            : formatComparisonMarkdown(cmp);
 
   if (cli.out) {
     writeFileSync(cli.out, rendered + "\n");
   } else {
     console.log(rendered);
+  }
+  if (cli.junitOut) {
+    writeFileSync(cli.junitOut, formatComparisonJunitXml(cmp) + "\n");
+  }
+  if (cli.githubSummary || cli.githubSummaryOut) {
+    writeGithubStepSummary(formatComparisonGithubSummary(cmp), cli.githubSummaryOut);
   }
 
   if (cli.failOnRegression && cmp.summary.regressed > 0) {

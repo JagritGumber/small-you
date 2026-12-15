@@ -12,6 +12,11 @@ import {
   type GradingProfile,
   type Run,
 } from "./lib.ts";
+import {
+  formatGateGithubSummary,
+  formatGateJunitXml,
+  writeGithubStepSummary,
+} from "./reporters.ts";
 import { resolveRescorePath } from "./run.ts";
 import { buildGradingProfileMap } from "./suites.ts";
 
@@ -21,7 +26,7 @@ export const GATE_EXIT = {
   USAGE_ERROR: 2,
 } as const;
 
-export type GateFormat = "text" | "markdown" | "json";
+export type GateFormat = "text" | "markdown" | "json" | "github" | "junit";
 
 export type GateThresholds = {
   maxDrop: number;
@@ -450,9 +455,12 @@ export const GATE_USAGE = [
   "  --max-error-regression <int>     Max allowed run error increase (default: 0)",
   "  --min-pass-rate <0..1>           Optional absolute candidate pass-rate floor",
   "  --fail-on-removed                Fail if baseline cells are absent in candidate",
-  "  --format text|markdown|json      Output format (default: text)",
-  "  --out <path>                     Write formatted report to a file",
-  "  -h, --help                       Show this message",
+  "  --format text|markdown|json|github|junit  Output format (default: text)",
+  "  --out <path>                              Write formatted report to a file",
+  "  --junit-out <path>                        Write JUnit XML report to a file",
+  "  --github-summary                          Append GitHub Actions Step Summary to $GITHUB_STEP_SUMMARY",
+  "  --github-summary-out <path>               Write GitHub Actions Step Summary to a file",
+  "  -h, --help                                Show this message",
   "",
   "Exit codes:",
   "  0  Gate passed",
@@ -469,6 +477,9 @@ export type ParsedGateCli =
       thresholds: GateThresholds;
       format: GateFormat;
       out?: string;
+      junitOut?: string;
+      githubSummary?: boolean;
+      githubSummaryOut?: string;
     };
 
 function parseNumberFlag(raw: string | undefined, name: string): number | undefined {
@@ -487,7 +498,9 @@ function normalizeGateFormat(raw: string): GateFormat {
   if (lower === "text" || lower === "table") return "text";
   if (lower === "md" || lower === "markdown") return "markdown";
   if (lower === "json") return "json";
-  throw new Error(`unknown --format "${raw}" (expected: text, markdown, json)`);
+  if (lower === "github" || lower === "github-summary" || lower === "gha") return "github";
+  if (lower === "junit" || lower === "xml") return "junit";
+  throw new Error(`unknown --format "${raw}" (expected: text, markdown, json, github, junit)`);
 }
 
 export function parseGateArgs(argv: string[]): ParsedGateCli {
@@ -503,6 +516,9 @@ export function parseGateArgs(argv: string[]): ParsedGateCli {
     "fail-on-removed"?: boolean;
     format?: string;
     out?: string;
+    "junit-out"?: string;
+    "github-summary"?: boolean;
+    "github-summary-out"?: string;
     help?: boolean;
   };
   let positionals: string[];
@@ -523,6 +539,9 @@ export function parseGateArgs(argv: string[]): ParsedGateCli {
         "fail-on-removed": { type: "boolean", default: false },
         format: { type: "string", default: "text" },
         out: { type: "string" },
+        "junit-out": { type: "string" },
+        "github-summary": { type: "boolean", default: false },
+        "github-summary-out": { type: "string" },
         help: { type: "boolean", short: "h", default: false },
       },
     });
@@ -562,6 +581,16 @@ export function parseGateArgs(argv: string[]): ParsedGateCli {
   if (values.out !== undefined && !out) {
     throw new Error("--out path cannot be empty");
   }
+  const junitOut = values["junit-out"] !== undefined ? values["junit-out"].trim() : undefined;
+  if (values["junit-out"] !== undefined && !junitOut) {
+    throw new Error("--junit-out path cannot be empty");
+  }
+  const githubSummaryOut =
+    values["github-summary-out"] !== undefined ? values["github-summary-out"].trim() : undefined;
+  if (values["github-summary-out"] !== undefined && !githubSummaryOut) {
+    throw new Error("--github-summary-out path cannot be empty");
+  }
+  const githubSummary = values["github-summary"] ? true : undefined;
 
   return {
     mode: "gate",
@@ -570,6 +599,9 @@ export function parseGateArgs(argv: string[]): ParsedGateCli {
     thresholds,
     format,
     ...(out ? { out } : {}),
+    ...(junitOut ? { junitOut } : {}),
+    ...(githubSummary ? { githubSummary } : {}),
+    ...(githubSummaryOut ? { githubSummaryOut } : {}),
   };
 }
 
@@ -614,12 +646,22 @@ export function runGateCli(argv: string[]): number {
       ? formatGateJson(report)
       : cli.format === "markdown"
         ? formatGateMarkdown(report)
-        : formatGateText(report);
+        : cli.format === "github"
+          ? formatGateGithubSummary(report)
+          : cli.format === "junit"
+            ? formatGateJunitXml(report)
+            : formatGateText(report);
 
   if (cli.out) {
     writeFileSync(cli.out, rendered + "\n");
   } else {
     console.log(rendered);
+  }
+  if (cli.junitOut) {
+    writeFileSync(cli.junitOut, formatGateJunitXml(report) + "\n");
+  }
+  if (cli.githubSummary || cli.githubSummaryOut) {
+    writeGithubStepSummary(formatGateGithubSummary(report), cli.githubSummaryOut);
   }
 
   return report.exitCode;
