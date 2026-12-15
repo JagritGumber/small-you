@@ -9,6 +9,7 @@ import { runGateCli } from "./gate.ts";
 import { runHistoryCli } from "./history.ts";
 import { runInitCli } from "./init.ts";
 import { runListFixturesCli, runShowFixtureCli } from "./inspect.ts";
+import { runLockFixturesCli } from "./lockfile.ts";
 import { runMatrixCli } from "./matrix.ts";
 import { runMetricsCli } from "./metrics.ts";
 import { runMain } from "./run.ts";
@@ -26,6 +27,7 @@ export const CLI_USAGE = [
   "  small-you diff-prompts <a> <b>       Analyze added, removed, and modified prompt guardrails",
   "  small-you list-fixtures [options]    List available fixtures with metadata, tags, and trap IDs",
   "  small-you show-fixture <id> [opts]   Inspect fixture traps, tickets, and expected behaviors",
+  "  small-you lock-fixtures [--verify]   Generate or verify deterministic SHA-256 fixture lockfile",
   "  small-you run [options]              Run or rescore single/multi-fixture experiments",
   "  small-you compare [options]          Compare saved JSONL runs or render scoreboards",
   "  small-you matrix [options]           Compare A/B prompt/system variants with per-trap deltas",
@@ -60,6 +62,8 @@ export async function runCli(argv: string[]): Promise<number> {
       return runListFixturesCli(rest);
     case "show-fixture":
       return runShowFixtureCli(rest);
+    case "lock-fixtures":
+      return runLockFixturesCli(rest);
     case "compare":
       return runCompareCli(rest);
     case "matrix":
