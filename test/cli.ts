@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { runCompareCli } from "./compare.ts";
 import { runDoctorCli } from "./doctor.ts";
+import { runGateCli } from "./gate.ts";
 import { runInitCli } from "./init.ts";
 import { runMain } from "./run.ts";
 import { validateRepo } from "./validate.ts";
@@ -13,6 +14,7 @@ export const CLI_USAGE = [
   "  small-you doctor [dir] [options]     Lint small-you configs, prompts, traps, and fixtures",
   "  small-you run [options]              Run or rescore single/multi-fixture experiments",
   "  small-you compare [options]          Compare saved JSONL runs or render scoreboards",
+  "  small-you gate [options]             Enforce CI regression thresholds against a baseline",
   "  small-you validate                   Validate this repository's templates, fixtures, and results",
   "  small-you --help                     Show this message",
 ].join("\n");
@@ -31,6 +33,8 @@ export async function runCli(argv: string[]): Promise<number> {
       return runDoctorCli(rest);
     case "compare":
       return runCompareCli(rest);
+    case "gate":
+      return runGateCli(rest);
     case "validate": {
       const res = validateRepo();
       if (res.errors.length > 0) {
