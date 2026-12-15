@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { formatMatrixHtml } from "./html.ts";
 import {
   CONDITIONS,
   DEFAULT_GRADING_PROFILE,
@@ -45,7 +46,7 @@ export type PromptVariantSpec = {
   runsFile?: string;
 };
 
-export type MatrixOutputFormat = "markdown" | "json" | "text";
+export type MatrixOutputFormat = "markdown" | "json" | "text" | "html";
 
 export type VariantOverallMetrics = {
   name: string;
@@ -780,7 +781,7 @@ export function formatMatrixText(report: MatrixReport): string {
 
 export const MATRIX_USAGE = [
   "Usage:",
-  "  bun test/matrix.ts --variant <name>=<model|promptsDir|results.jsonl> --variant <name>=<...> [--system <name>=<prompt-or-file>] [--baseline <name>] [--models <m1,m2>] [--fixture <default|id|all>] [--tag <t1,t2>] [--filter <pattern>] [--limit <n>] [--seed <int|str>] [--conditions <bare,small-you,answered>] [--runs <n>] [--format markdown|json|text] [--out <path>] [--out-jsonl <path>] [--fail-on-regression]",
+  "  bun test/matrix.ts --variant <name>=<model|promptsDir|results.jsonl> --variant <name>=<...> [--system <name>=<prompt-or-file>] [--baseline <name>] [--models <m1,m2>] [--fixture <default|id|all>] [--tag <t1,t2>] [--filter <pattern>] [--limit <n>] [--seed <int|str>] [--conditions <bare,small-you,answered>] [--runs <n>] [--format markdown|json|text|html] [--out <path>] [--html-out <path>] [--out-jsonl <path>] [--fail-on-regression]",
   "  bun test/matrix.ts --help",
 ].join("\n");
 
@@ -800,6 +801,7 @@ export type ParsedMatrixCli =
       seed?: number;
       format: MatrixOutputFormat;
       out?: string;
+      htmlOut?: string;
       outJsonl?: string;
       failOnRegression: boolean;
     };
@@ -809,7 +811,8 @@ function normalizeMatrixFormat(raw: string): MatrixOutputFormat {
   if (lower === "md" || lower === "markdown") return "markdown";
   if (lower === "json") return "json";
   if (lower === "text" || lower === "table") return "text";
-  throw new Error(`unknown --format "${raw}" (expected: markdown, json, text)`);
+  if (lower === "html") return "html";
+  throw new Error(`unknown --format "${raw}" (expected: markdown, json, text, html)`);
 }
 
 function parseNamedSpec(raw: string, flag: string): { name: string; value: string } {
@@ -865,6 +868,7 @@ export function parseMatrixArgs(
     seed?: string;
     format?: string;
     out?: string;
+    "html-out"?: string;
     "out-jsonl"?: string;
     "fail-on-regression"?: boolean;
     help?: boolean;
@@ -886,6 +890,7 @@ export function parseMatrixArgs(
         seed: { type: "string" },
         format: { type: "string", default: "markdown" },
         out: { type: "string" },
+        "html-out": { type: "string" },
         "out-jsonl": { type: "string" },
         "fail-on-regression": { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
@@ -1004,6 +1009,7 @@ export function parseMatrixArgs(
     ...(seed !== undefined ? { seed } : {}),
     format,
     ...(values.out?.trim() ? { out: values.out.trim() } : {}),
+    ...(values["html-out"]?.trim() ? { htmlOut: values["html-out"].trim() } : {}),
     ...(values["out-jsonl"]?.trim() ? { outJsonl: values["out-jsonl"].trim() } : {}),
     failOnRegression: Boolean(values["fail-on-regression"]),
   };
@@ -1043,13 +1049,19 @@ export async function runMatrixCli(argv: string[]): Promise<number> {
         ? formatMatrixJson(result.report)
         : cli.format === "text"
           ? formatMatrixText(result.report)
-          : formatMatrixMarkdown(result.report);
+          : cli.format === "html"
+            ? formatMatrixHtml(result.report)
+            : formatMatrixMarkdown(result.report);
 
     if (cli.out) {
       mkdirSync(dirname(resolve(cli.out)), { recursive: true });
       writeFileSync(cli.out, rendered + "\n");
     } else {
       console.log(rendered);
+    }
+    if (cli.htmlOut) {
+      mkdirSync(dirname(resolve(cli.htmlOut)), { recursive: true });
+      writeFileSync(cli.htmlOut, formatMatrixHtml(result.report) + "\n");
     }
 
     if (cli.failOnRegression && result.report.regressedVariants.length > 0) {

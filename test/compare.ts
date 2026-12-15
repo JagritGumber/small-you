@@ -14,15 +14,17 @@ import {
 } from "./lib.ts";
 import {
   formatComparisonGithubSummary,
+  formatComparisonHtml,
   formatComparisonJunitXml,
   formatScoreboardGithubSummary,
+  formatScoreboardHtml,
   formatScoreboardJunitXml,
   writeGithubStepSummary,
 } from "./reporters.ts";
 import { resolveRescorePath } from "./run.ts";
 import { DEFAULT_FIXTURE_ID, buildGradingProfileMap } from "./suites.ts";
 
-export type OutputFormat = "markdown" | "json" | "text" | "github" | "junit";
+export type OutputFormat = "markdown" | "json" | "text" | "github" | "junit" | "html";
 
 export type CellMetrics = {
   fixture: string;
@@ -470,8 +472,8 @@ export function formatScoreboardText(report: ScoreboardReport): string {
 
 export const COMPARE_USAGE = [
   "Usage:",
-  "  bun test/compare.ts <baseline.jsonl> <candidate.jsonl> [--format markdown|json|text|github|junit] [--out <path>] [--junit-out <path>] [--github-summary] [--github-summary-out <path>] [--fail-on-regression]",
-  "  bun test/compare.ts --scoreboard <file1.jsonl> [file2.jsonl ...] [--format markdown|json|text|github|junit] [--out <path>] [--junit-out <path>] [--github-summary] [--github-summary-out <path>]",
+  "  bun test/compare.ts <baseline.jsonl> <candidate.jsonl> [--format markdown|json|text|github|junit|html] [--out <path>] [--html-out <path>] [--junit-out <path>] [--github-summary] [--github-summary-out <path>] [--fail-on-regression]",
+  "  bun test/compare.ts --scoreboard <file1.jsonl> [file2.jsonl ...] [--format markdown|json|text|github|junit|html] [--out <path>] [--html-out <path>] [--junit-out <path>] [--github-summary] [--github-summary-out <path>]",
   "  bun test/compare.ts --help",
 ].join("\n");
 
@@ -483,6 +485,7 @@ export type ParsedCompareCli =
       candidate: string;
       format: OutputFormat;
       out?: string;
+      htmlOut?: string;
       junitOut?: string;
       githubSummary?: boolean;
       githubSummaryOut?: string;
@@ -493,6 +496,7 @@ export type ParsedCompareCli =
       files: string[];
       format: OutputFormat;
       out?: string;
+      htmlOut?: string;
       junitOut?: string;
       githubSummary?: boolean;
       githubSummaryOut?: string;
@@ -505,7 +509,8 @@ function normalizeFormat(raw: string): OutputFormat {
   if (lower === "text" || lower === "table") return "text";
   if (lower === "github" || lower === "github-summary" || lower === "gha") return "github";
   if (lower === "junit" || lower === "xml") return "junit";
-  throw new Error(`unknown --format "${raw}" (expected: markdown, json, text, github, junit)`);
+  if (lower === "html") return "html";
+  throw new Error(`unknown --format "${raw}" (expected: markdown, json, text, github, junit, html)`);
 }
 
 export function parseCompareArgs(argv: string[]): ParsedCompareCli {
@@ -513,6 +518,7 @@ export function parseCompareArgs(argv: string[]): ParsedCompareCli {
     values: {
       format?: string;
       out?: string;
+      "html-out"?: string;
       "junit-out"?: string;
       "github-summary"?: boolean;
       "github-summary-out"?: string;
@@ -529,6 +535,7 @@ export function parseCompareArgs(argv: string[]): ParsedCompareCli {
       options: {
         format: { type: "string", default: "markdown" },
         out: { type: "string" },
+        "html-out": { type: "string" },
         "junit-out": { type: "string" },
         "github-summary": { type: "boolean", default: false },
         "github-summary-out": { type: "string" },
@@ -545,11 +552,13 @@ export function parseCompareArgs(argv: string[]): ParsedCompareCli {
 
   const format = normalizeFormat(parsed.values.format ?? "markdown");
   const out = parsed.values.out?.trim() || undefined;
+  const htmlOut = parsed.values["html-out"]?.trim() || undefined;
   const junitOut = parsed.values["junit-out"]?.trim() || undefined;
   const githubSummary = parsed.values["github-summary"] ? true : undefined;
   const githubSummaryOut = parsed.values["github-summary-out"]?.trim() || undefined;
 
   const extraExports = {
+    ...(htmlOut ? { htmlOut } : {}),
     ...(junitOut ? { junitOut } : {}),
     ...(githubSummary ? { githubSummary } : {}),
     ...(githubSummaryOut ? { githubSummaryOut } : {}),
@@ -617,11 +626,16 @@ export function runCompareCli(argv: string[]): number {
             ? formatScoreboardGithubSummary(board)
             : cli.format === "junit"
               ? formatScoreboardJunitXml(board)
-              : formatScoreboardMarkdown(board);
+              : cli.format === "html"
+                ? formatScoreboardHtml(board)
+                : formatScoreboardMarkdown(board);
     if (cli.out) {
       writeFileSync(cli.out, rendered + "\n");
     } else {
       console.log(rendered);
+    }
+    if (cli.htmlOut) {
+      writeFileSync(cli.htmlOut, formatScoreboardHtml(board) + "\n");
     }
     if (cli.junitOut) {
       writeFileSync(cli.junitOut, formatScoreboardJunitXml(board) + "\n");
@@ -652,12 +666,17 @@ export function runCompareCli(argv: string[]): number {
           ? formatComparisonGithubSummary(cmp)
           : cli.format === "junit"
             ? formatComparisonJunitXml(cmp)
-            : formatComparisonMarkdown(cmp);
+            : cli.format === "html"
+              ? formatComparisonHtml(cmp)
+              : formatComparisonMarkdown(cmp);
 
   if (cli.out) {
     writeFileSync(cli.out, rendered + "\n");
   } else {
     console.log(rendered);
+  }
+  if (cli.htmlOut) {
+    writeFileSync(cli.htmlOut, formatComparisonHtml(cmp) + "\n");
   }
   if (cli.junitOut) {
     writeFileSync(cli.junitOut, formatComparisonJunitXml(cmp) + "\n");

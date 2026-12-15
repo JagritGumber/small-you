@@ -2,6 +2,12 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { CellDiff, CellMetrics, ComparisonReport, ScoreboardReport } from "./compare.ts";
 import type { GateReport, GateViolation } from "./gate.ts";
+export {
+  escapeHtml,
+  formatComparisonHtml,
+  formatMatrixHtml,
+  formatScoreboardHtml,
+} from "./html.ts";
 
 // Strip XML 1.0 illegal control characters (keeping \t, \n, \r).
 // eslint-disable-next-line no-control-regex
