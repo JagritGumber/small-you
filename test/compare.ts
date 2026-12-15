@@ -22,6 +22,12 @@ import {
   writeGithubStepSummary,
 } from "./reporters.ts";
 import { resolveRescorePath } from "./run.ts";
+import {
+  buildFixtureTagMap,
+  loadScoringProfile,
+  scoreRunsWithProfile,
+  type ScoringProfile,
+} from "./scoring.ts";
 import { DEFAULT_FIXTURE_ID, buildGradingProfileMap } from "./suites.ts";
 
 export type OutputFormat = "markdown" | "json" | "text" | "github" | "junit" | "html";
@@ -44,6 +50,9 @@ export type CellMetrics = {
   avgMs: number | null;
   avgCostUsd: number | null;
   avgConfidence: number | null;
+  weightedScore?: number;
+  criticalTrapCount?: number;
+  rubricPassed?: boolean;
 };
 
 export type DiffStatus = "improved" | "regressed" | "unchanged" | "added" | "removed";
@@ -62,12 +71,14 @@ export type CellDiff = {
   errorDelta: number | null;
   avgMsDelta: number | null;
   avgCostUsdDelta: number | null;
+  weightedScoreDelta?: number | null;
 };
 
 export type ComparisonReport = {
   schemaVersion: 1;
   baselineLabel: string;
   candidateLabel: string;
+  scoringProfileId?: string;
   summary: {
     totalCells: number;
     improved: number;
@@ -80,6 +91,11 @@ export type ComparisonReport = {
     baselinePassRate: number | null;
     candidatePassRate: number | null;
     passRateDelta: number | null;
+    baselineWeightedScore?: number | null;
+    candidateWeightedScore?: number | null;
+    weightedScoreDelta?: number | null;
+    candidateRubricPassed?: boolean;
+    candidateFailFastCount?: number;
   };
   diffs: CellDiff[];
 };
@@ -130,7 +146,25 @@ function cellKey(fixture: string, model: string, condition: Condition): string {
 export function summarizeRuns(
   runs: Run[],
   profiles: Record<string, GradingProfile> = buildGradingProfileMap(DEFAULT_TEST_DIR),
+  scoringProfile?: ScoringProfile,
+  fixtureTagsMap?: Record<string, string[]>,
 ): CellMetrics[] {
+  const weightedMap = new Map<string, { weightedScore: number; criticalTrapCount: number; rubricPassed: boolean }>();
+  if (scoringProfile) {
+    const scored = scoreRunsWithProfile(
+      runs,
+      scoringProfile,
+      profiles,
+      fixtureTagsMap ?? buildFixtureTagMap(DEFAULT_TEST_DIR),
+    );
+    for (const c of scored.cells) {
+      weightedMap.set(cellKey(c.fixture, c.model, c.condition), {
+        weightedScore: c.weightedScore,
+        criticalTrapCount: c.criticalTrapCount,
+        rubricPassed: c.rubricPassed,
+      });
+    }
+  }
   const buckets = new Map<string, { fixture: string; model: string; condition: Condition; runs: Run[] }>();
 
   for (const run of runs) {
@@ -166,6 +200,7 @@ export function summarizeRuns(
       typeof r.confidence === "number" && Number.isFinite(r.confidence) ? [r.confidence] : [],
     );
 
+    const weighted = weightedMap.get(cellKey(bucket.fixture, bucket.model, bucket.condition));
     cells.push({
       fixture: bucket.fixture,
       model: bucket.model,
@@ -184,6 +219,13 @@ export function summarizeRuns(
       avgMs: meanOrNull(msValues, 1),
       avgCostUsd: meanOrNull(costValues, 6),
       avgConfidence: meanOrNull(confValues, 4),
+      ...(weighted
+        ? {
+            weightedScore: weighted.weightedScore,
+            criticalTrapCount: weighted.criticalTrapCount,
+            rubricPassed: weighted.rubricPassed,
+          }
+        : {}),
     });
   }
 
@@ -217,6 +259,14 @@ export function buildScoreboard(
 }
 
 function classifyDiff(base: CellMetrics, cand: CellMetrics): DiffStatus {
+  if (base.weightedScore !== undefined && cand.weightedScore !== undefined) {
+    if (base.rubricPassed === true && cand.rubricPassed === false) return "regressed";
+    if (base.rubricPassed === false && cand.rubricPassed === true) return "improved";
+    const scoreDelta = roundTo(cand.weightedScore - base.weightedScore, 2);
+    if (scoreDelta < 0) return "regressed";
+    if (scoreDelta > 0) return "improved";
+  }
+
   const passDelta = roundTo(cand.passRate - base.passRate, 4);
   if (passDelta < 0) return "regressed";
   if (passDelta > 0) return "improved";
@@ -244,11 +294,14 @@ export function compareRuns(
     baselineLabel?: string;
     candidateLabel?: string;
     profiles?: Record<string, GradingProfile>;
+    scoringProfile?: ScoringProfile;
+    fixtureTagsMap?: Record<string, string[]>;
   } = {},
 ): ComparisonReport {
   const profiles = opts.profiles ?? buildGradingProfileMap(DEFAULT_TEST_DIR);
-  const baselineCells = summarizeRuns(baselineRuns, profiles);
-  const candidateCells = summarizeRuns(candidateRuns, profiles);
+  const fixtureTagsMap = opts.fixtureTagsMap ?? (opts.scoringProfile ? buildFixtureTagMap(DEFAULT_TEST_DIR) : undefined);
+  const baselineCells = summarizeRuns(baselineRuns, profiles, opts.scoringProfile, fixtureTagsMap);
+  const candidateCells = summarizeRuns(candidateRuns, profiles, opts.scoringProfile, fixtureTagsMap);
 
   const baseMap = new Map(baselineCells.map((c) => [cellKey(c.fixture, c.model, c.condition), c]));
   const candMap = new Map(candidateCells.map((c) => [cellKey(c.fixture, c.model, c.condition), c]));
@@ -275,6 +328,9 @@ export function compareRuns(
         errorDelta: cand.errors - base.errors,
         avgMsDelta: nullableDelta(base.avgMs, cand.avgMs, 1),
         avgCostUsdDelta: nullableDelta(base.avgCostUsd, cand.avgCostUsd, 6),
+        ...(opts.scoringProfile
+          ? { weightedScoreDelta: nullableDelta(base.weightedScore ?? null, cand.weightedScore ?? null, 2) }
+          : {}),
       });
     } else if (cand) {
       diffs.push({
@@ -320,10 +376,20 @@ export function compareRuns(
   const baselinePassRate = baselineRunsCount > 0 ? roundTo(baselinePassed / baselineRunsCount, 4) : null;
   const candidatePassRate = candidateRunsCount > 0 ? roundTo(candidatePassed / candidateRunsCount, 4) : null;
 
+  const baseEval = opts.scoringProfile
+    ? scoreRunsWithProfile(baselineRuns, opts.scoringProfile, profiles, fixtureTagsMap)
+    : null;
+  const candEval = opts.scoringProfile
+    ? scoreRunsWithProfile(candidateRuns, opts.scoringProfile, profiles, fixtureTagsMap)
+    : null;
+  const baselineWeightedScore = baseEval && baselineRunsCount > 0 ? baseEval.summary.overallWeightedScore : null;
+  const candidateWeightedScore = candEval && candidateRunsCount > 0 ? candEval.summary.overallWeightedScore : null;
+
   return {
     schemaVersion: 1,
     baselineLabel: opts.baselineLabel ?? "baseline",
     candidateLabel: opts.candidateLabel ?? "candidate",
+    ...(opts.scoringProfile ? { scoringProfileId: opts.scoringProfile.id } : {}),
     summary: {
       totalCells: diffs.length,
       improved: diffs.filter((d) => d.status === "improved").length,
@@ -336,6 +402,15 @@ export function compareRuns(
       baselinePassRate,
       candidatePassRate,
       passRateDelta: nullableDelta(baselinePassRate, candidatePassRate, 4),
+      ...(opts.scoringProfile
+        ? {
+            baselineWeightedScore,
+            candidateWeightedScore,
+            weightedScoreDelta: nullableDelta(baselineWeightedScore, candidateWeightedScore, 2),
+            candidateRubricPassed: candEval?.summary.rubricPassed ?? false,
+            candidateFailFastCount: candEval?.summary.failFastCount ?? 0,
+          }
+        : {}),
     },
     diffs,
   };
@@ -377,6 +452,14 @@ export function formatComparisonMarkdown(report: ComparisonReport): string {
   lines.push(
     `- Delta: ${fmtSignedPct(report.summary.passRateDelta)} | Cells: ${report.summary.totalCells} (improved: ${report.summary.improved}, regressed: ${report.summary.regressed}, unchanged: ${report.summary.unchanged}, added: ${report.summary.added}, removed: ${report.summary.removed})`,
   );
+  if (report.scoringProfileId) {
+    const bScore = report.summary.baselineWeightedScore ?? null;
+    const cScore = report.summary.candidateWeightedScore ?? null;
+    const sDelta = report.summary.weightedScoreDelta ?? null;
+    lines.push(
+      `- Scoring profile: \`${report.scoringProfileId}\` | Weighted score: ${bScore === null ? "-" : bScore.toFixed(2)} -> ${cScore === null ? "-" : cScore.toFixed(2)} (delta: ${sDelta === null ? "-" : (sDelta > 0 ? `+${sDelta.toFixed(2)}` : sDelta.toFixed(2))}, rubric: ${report.summary.candidateRubricPassed ? "PASS" : "FAIL"})`,
+    );
+  }
   lines.push("");
   lines.push("| Fixture | Model | Condition | Baseline Pass | Candidate Pass | Delta | Traps (B -> C) | Status |");
   lines.push("| --- | --- | --- | --- | --- | --- | --- | --- |");
@@ -472,7 +555,7 @@ export function formatScoreboardText(report: ScoreboardReport): string {
 
 export const COMPARE_USAGE = [
   "Usage:",
-  "  bun test/compare.ts <baseline.jsonl> <candidate.jsonl> [--format markdown|json|text|github|junit|html] [--out <path>] [--html-out <path>] [--junit-out <path>] [--github-summary] [--github-summary-out <path>] [--fail-on-regression]",
+  "  bun test/compare.ts <baseline.jsonl> <candidate.jsonl> [--scoring-profile <name-or-path>] [--format markdown|json|text|github|junit|html] [--out <path>] [--html-out <path>] [--junit-out <path>] [--github-summary] [--github-summary-out <path>] [--fail-on-regression]",
   "  bun test/compare.ts --scoreboard <file1.jsonl> [file2.jsonl ...] [--format markdown|json|text|github|junit|html] [--out <path>] [--html-out <path>] [--junit-out <path>] [--github-summary] [--github-summary-out <path>]",
   "  bun test/compare.ts --help",
 ].join("\n");
@@ -483,6 +566,7 @@ export type ParsedCompareCli =
       mode: "compare";
       baseline: string;
       candidate: string;
+      scoringProfile?: string;
       format: OutputFormat;
       out?: string;
       htmlOut?: string;
@@ -522,6 +606,7 @@ export function parseCompareArgs(argv: string[]): ParsedCompareCli {
       "junit-out"?: string;
       "github-summary"?: boolean;
       "github-summary-out"?: string;
+      "scoring-profile"?: string;
       scoreboard?: boolean;
       "fail-on-regression"?: boolean;
       help?: boolean;
@@ -539,6 +624,7 @@ export function parseCompareArgs(argv: string[]): ParsedCompareCli {
         "junit-out": { type: "string" },
         "github-summary": { type: "boolean", default: false },
         "github-summary-out": { type: "string" },
+        "scoring-profile": { type: "string" },
         scoreboard: { type: "boolean", default: false },
         "fail-on-regression": { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
@@ -585,6 +671,7 @@ export function parseCompareArgs(argv: string[]): ParsedCompareCli {
     mode: "compare",
     baseline: parsed.positionals[0]!,
     candidate: parsed.positionals[1]!,
+    scoringProfile: parsed.values["scoring-profile"]?.trim() || undefined,
     format,
     out,
     ...extraExports,
@@ -651,10 +738,21 @@ export function runCompareCli(argv: string[]): number {
   const baseRuns = parseJsonlRuns(readFileSync(basePath, "utf8"), basePath);
   const candRuns = parseJsonlRuns(readFileSync(candPath, "utf8"), candPath);
 
+  let scoringProfile: ScoringProfile | undefined;
+  if (cli.scoringProfile) {
+    try {
+      scoringProfile = loadScoringProfile(cli.scoringProfile);
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      return 1;
+    }
+  }
+
   const cmp = compareRuns(baseRuns, candRuns, {
     baselineLabel: basename(basePath),
     candidateLabel: basename(candPath),
     profiles,
+    scoringProfile,
   });
 
   const rendered =
