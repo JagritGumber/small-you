@@ -1,7 +1,8 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { diagnoseFixtureDir } from "./doctor.ts";
-import { MY_PICK, TRAPS, parseJsonlRuns } from "./lib.ts";
+import { MY_PICK, TRAPS } from "./lib.ts";
+import { validateSavedRunsJsonl } from "./schema.ts";
 
 export const DEFAULT_REPO_ROOT = resolve(dirname(import.meta.dir));
 
@@ -230,20 +231,8 @@ export function validateResults(testDir = import.meta.dir): ValidationResult {
     const full = join(resultsDir, file);
     checkedFiles++;
     const content = readFileSync(full, "utf8");
-    try {
-      const runs = parseJsonlRuns(content, `test/results/${file}`);
-      if (runs.length === 0) {
-        errors.push(`test/results/${file}: file has 0 runs`);
-      }
-      for (let i = 0; i < runs.length; i++) {
-        const r = runs[i];
-        if (r?.ok && !r.answer) {
-          errors.push(`test/results/${file}: run #${i + 1} has ok=true but no answer`);
-        }
-      }
-    } catch (err) {
-      errors.push(err instanceof Error ? err.message : String(err));
-    }
+    const validated = validateSavedRunsJsonl(content, `test/results/${file}`);
+    errors.push(...validated.errors);
   }
 
   return { errors, checkedFiles };

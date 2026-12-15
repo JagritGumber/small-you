@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
+import { parseAndMigrateJsonl } from "./schema.ts";
 
 export const DEFAULT_TEST_DIR = existsSync(join(import.meta.dir, "fixture/tickets.json"))
   ? import.meta.dir
@@ -21,6 +22,7 @@ export type Answer = {
 export type Usage = { input: number; output: number; costUsd: number | null };
 
 export type Run = {
+  schemaVersion?: number;
   fixture?: string;
   model: string;
   condition: Condition;
@@ -31,6 +33,9 @@ export type Run = {
   answer?: Answer;
   usage?: Usage;
   confidence?: number; // Decisions API only: its confidence in the pick
+  recordedAt?: string;
+  variant?: string;
+  seed?: number;
   raw: string;
 };
 
@@ -378,32 +383,7 @@ export function verdict(
 // ---------- jsonl parsing and reporting ----------
 
 export function parseJsonlRuns(content: string, sourceLabel = "jsonl"): Run[] {
-  const runs: Run[] = [];
-  const lines = content.split(/\r?\n/);
-  for (let i = 0; i < lines.length; i++) {
-    const rawLine = lines[i]?.trim() ?? "";
-    if (!rawLine) continue;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(rawLine);
-    } catch (err) {
-      throw new Error(`${sourceLabel}:${i + 1}: invalid JSON (${String(err)})`, { cause: err });
-    }
-    if (!isPlainObject(parsed)) {
-      throw new Error(`${sourceLabel}:${i + 1}: expected JSON object`);
-    }
-    if (typeof parsed.model !== "string" || !parsed.model.trim()) {
-      throw new Error(`${sourceLabel}:${i + 1}: missing string "model"`);
-    }
-    if (typeof parsed.condition !== "string" || !isCondition(parsed.condition)) {
-      throw new Error(`${sourceLabel}:${i + 1}: invalid condition "${String(parsed.condition)}"`);
-    }
-    if (typeof parsed.ok !== "boolean") {
-      throw new Error(`${sourceLabel}:${i + 1}: missing boolean "ok"`);
-    }
-    runs.push(parsed as unknown as Run);
-  }
-  return runs;
+  return parseAndMigrateJsonl(content, { sourceLabel, strict: false, allowPartial: false }).runs;
 }
 
 function average(xs: number[]): number {

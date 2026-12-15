@@ -34,6 +34,7 @@ import {
 } from "./lib.ts";
 import { estimateExperimentBudget, formatBudgetEstimateText } from "./metrics.ts";
 import { callModel, type ProviderDeps } from "./providers.ts";
+import { CURRENT_RUN_SCHEMA_VERSION } from "./schema.ts";
 import {
   DEFAULT_FIXTURE_ID,
   buildFixturePrompt,
@@ -249,6 +250,7 @@ export async function runExperiment(opts: RunExperimentOptions): Promise<RunExpe
               },
             });
             const base = {
+              schemaVersion: CURRENT_RUN_SCHEMA_VERSION,
               ...(fixture.spec.id !== DEFAULT_FIXTURE_ID ? { fixture: fixture.spec.id } : {}),
               model,
               condition,
@@ -265,6 +267,7 @@ export async function runExperiment(opts: RunExperimentOptions): Promise<RunExpe
             }
           } catch (e) {
             run = {
+              schemaVersion: CURRENT_RUN_SCHEMA_VERSION,
               ...(fixture.spec.id !== DEFAULT_FIXTURE_ID ? { fixture: fixture.spec.id } : {}),
               model,
               condition,
