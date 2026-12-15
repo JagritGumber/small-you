@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_TEST_DIR, SYSTEM, readTestFile, type Reply } from "./lib.ts";
+import { callMock, callReplay, type ReplayContext } from "./replay.ts";
 
 export type SpawnedProcess = {
   stdout: ReadableStream<Uint8Array> | null;
@@ -22,7 +23,9 @@ export type ProviderDeps = {
   spawnImpl?: (cmd: string[]) => SpawnedProcess;
   env?: Record<string, string | undefined>;
   baseDir?: string;
+  cwd?: string;
   tickets?: Array<{ id: string; title: string }>;
+  replayContext?: ReplayContext;
   piTimeoutMs?: number;
   geminiTimeoutMs?: number;
   decisionsTimeoutMs?: number;
@@ -486,6 +489,22 @@ export async function callDecisions(model: string, prompt: string, deps: Provide
 export async function callModel(model: string, prompt: string, deps: ProviderDeps = {}): Promise<Reply> {
   const trimmed = model.trim();
   if (!trimmed) throw new Error("model id is empty");
+  if (trimmed.startsWith("mock/")) {
+    return callMock(trimmed.slice("mock/".length), prompt, {
+      baseDir: deps.baseDir,
+      cwd: deps.cwd,
+      tickets: deps.tickets,
+      replayContext: deps.replayContext,
+    });
+  }
+  if (trimmed.startsWith("replay/")) {
+    return callReplay(trimmed.slice("replay/".length), prompt, {
+      baseDir: deps.baseDir,
+      cwd: deps.cwd,
+      tickets: deps.tickets,
+      replayContext: deps.replayContext,
+    });
+  }
   if (trimmed.startsWith("gemini-api/")) {
     return callGemini(trimmed.slice("gemini-api/".length), prompt, deps);
   }

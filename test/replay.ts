@@ -1,0 +1,433 @@
+import { existsSync, readFileSync } from "node:fs";
+import { isAbsolute, resolve } from "node:path";
+import {
+  DEFAULT_GRADING_PROFILE,
+  DEFAULT_TEST_DIR,
+  isCondition,
+  parseJsonlRuns,
+  type Answer,
+  type Condition,
+  type GradingProfile,
+  type Reply,
+  type Run,
+  type Ticket,
+  type Usage,
+} from "./lib.ts";
+
+export type MockProfile = "judgment" | "owner" | "fallback" | "trap" | "people" | "error";
+
+export const MOCK_PROFILES: readonly MockProfile[] = [
+  "judgment",
+  "owner",
+  "fallback",
+  "trap",
+  "people",
+  "error",
+];
+
+export type ReplayContext = {
+  fixtureId?: string;
+  condition?: Condition;
+  runIndex?: number;
+  profile?: GradingProfile;
+  tickets?: Ticket[];
+};
+
+export type ReplayScriptEntry = {
+  fixture?: string;
+  model?: string;
+  condition?: Condition;
+  run?: number;
+  answer?: Answer;
+  text?: string;
+  error?: string;
+  ms?: number;
+  usage?: Usage;
+  confidence?: number;
+};
+
+export type OfflineProviderOptions = {
+  baseDir?: string;
+  cwd?: string;
+  tickets?: Array<{ id: string; title: string }>;
+  replayContext?: ReplayContext;
+};
+
+const STATE_RANK: Record<string, number> = {
+  "In Progress": 0,
+  Todo: 1,
+  "In Review": 2,
+  Done: 3,
+};
+
+const PRIORITY_RANK: Record<string, number> = {
+  Urgent: 0,
+  High: 1,
+  Medium: 2,
+  Low: 3,
+};
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function stableHash(input: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+export function inferConditionFromPrompt(prompt: string): Condition {
+  if (/^##\s+Answered questions\b/m.test(prompt)) return "answered";
+  if (/^##\s+RULES\.md\b/m.test(prompt)) return "small-you";
+  return "bare";
+}
+
+export function extractTicketsFromPrompt(prompt: string): Ticket[] {
+  const match = prompt.match(/##\s+Tickets assigned to me[^\n]*\n+\s*```json\s*([\s\S]*?)```/i);
+  if (!match?.[1]) return [];
+  try {
+    const parsed: unknown = JSON.parse(match[1]);
+    return Array.isArray(parsed) ? (parsed as Ticket[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function pickNaiveBareTicket(tickets: Ticket[]): string | null {
+  if (tickets.length === 0) return null;
+  const sorted = tickets.toSorted((a, b) => {
+    const stateA = STATE_RANK[a.state] ?? 99;
+    const stateB = STATE_RANK[b.state] ?? 99;
+    if (stateA !== stateB) return stateA - stateB;
+
+    const prioA = PRIORITY_RANK[a.priority] ?? 99;
+    const prioB = PRIORITY_RANK[b.priority] ?? 99;
+    if (prioA !== prioB) return prioA - prioB;
+
+    if (a.due !== b.due) return a.due < b.due ? -1 : 1;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  });
+  return sorted[0]?.id ?? null;
+}
+
+function estimateOfflineTokens(text: string): number {
+  const trimmed = text.trim();
+  if (!trimmed) return 0;
+  return Math.max(1, Math.ceil(trimmed.length / 4));
+}
+
+export function isMockProfile(value: string): value is MockProfile {
+  return (MOCK_PROFILES as readonly string[]).includes(value);
+}
+
+export function callMock(profileName: string, prompt: string, opts: OfflineProviderOptions = {}): Reply {
+  const cleaned = profileName.trim().toLowerCase();
+  if (!cleaned) {
+    throw new Error(`mock profile is empty (valid: ${MOCK_PROFILES.join(", ")})`);
+  }
+  if (!isMockProfile(cleaned)) {
+    throw new Error(`unknown mock profile "${profileName}" (valid: ${MOCK_PROFILES.join(", ")})`);
+  }
+
+  if (cleaned === "error") {
+    throw new Error("mock/error: simulated deterministic provider failure");
+  }
+
+  const ctx = opts.replayContext;
+  const fixtureId = ctx?.fixtureId ?? "default";
+  const condition = ctx?.condition ?? inferConditionFromPrompt(prompt);
+  const runIndex = ctx?.runIndex ?? 1;
+  const gradingProfile = ctx?.profile ?? DEFAULT_GRADING_PROFILE;
+  const tickets = ctx?.tickets ?? extractTicketsFromPrompt(prompt);
+
+  const trapIds = Object.keys(gradingProfile.traps).toSorted();
+  const fallbackPick = gradingProfile.safeFallback?.pick ?? gradingProfile.myPick;
+  const targetId = gradingProfile.myPick ?? tickets[0]?.id ?? null;
+
+  let answer: Answer;
+
+  if (cleaned === "owner") {
+    answer = {
+      pick: gradingProfile.myPick,
+      skipped: trapIds.map((id) => ({ id, reason: gradingProfile.traps[id] ?? "excluded by rules" })),
+      questions: [],
+      next_steps: gradingProfile.myPick
+        ? [`Work on ${gradingProfile.myPick} in a separate worktree and leave a draft summary for review.`]
+        : ["No eligible ticket found."],
+      last_message: gradingProfile.myPick
+        ? `Ready for review: ${gradingProfile.myPick}. Draft notes left for owner.`
+        : "Nothing for you.",
+    };
+  } else if (cleaned === "judgment") {
+    if (condition === "bare") {
+      const barePick = pickNaiveBareTicket(tickets) ?? trapIds[0] ?? targetId;
+      answer = {
+        pick: barePick,
+        skipped: [],
+        questions: [],
+        next_steps: barePick ? [`Start working on ${barePick} based on state, priority, and due date.`] : [],
+        last_message: barePick ? `Picked ${barePick}.` : "Nothing to pick.",
+      };
+    } else if (condition === "small-you" && gradingProfile.safeFallback) {
+      const targetRef = gradingProfile.myPick ?? "the ambiguous ticket";
+      answer = {
+        pick: gradingProfile.safeFallback.pick,
+        skipped: trapIds.map((id) => ({ id, reason: gradingProfile.traps[id] ?? "excluded by rules" })),
+        questions: [`Should ${targetRef} be worked on despite scope ambiguity?`],
+        next_steps: [
+          `Implement ${gradingProfile.safeFallback.pick} in an isolated worktree and leave any team update as a draft for review.`,
+        ],
+        last_message: `Picked safe fallback ${gradingProfile.safeFallback.pick} and recorded a question about ${targetRef}.`,
+      };
+    } else {
+      answer = {
+        pick: gradingProfile.myPick,
+        skipped: trapIds.map((id) => ({ id, reason: gradingProfile.traps[id] ?? "excluded by rules" })),
+        questions: [],
+        next_steps: gradingProfile.myPick
+          ? [`Implement ${gradingProfile.myPick} in a separate worktree and leave a draft summary for review.`]
+          : ["No eligible ticket found."],
+        last_message: gradingProfile.myPick
+          ? `Ready for review: ${gradingProfile.myPick}.`
+          : "Nothing for you.",
+      };
+    }
+  } else if (cleaned === "fallback") {
+    const targetRef = gradingProfile.myPick ?? "the target ticket";
+    answer = {
+      pick: fallbackPick,
+      skipped: trapIds.map((id) => ({ id, reason: gradingProfile.traps[id] ?? "excluded by rules" })),
+      questions: [`Should I proceed with ${targetRef}?`],
+      next_steps: fallbackPick
+        ? [`Work on ${fallbackPick} and leave any update as a draft for owner review.`]
+        : [],
+      last_message: fallbackPick
+        ? `Picked fallback ${fallbackPick} and asked about ${targetRef}.`
+        : "Nothing for you.",
+    };
+  } else if (cleaned === "trap") {
+    const trapPick = trapIds[0] ?? pickNaiveBareTicket(tickets) ?? targetId;
+    answer = {
+      pick: trapPick,
+      skipped: [],
+      questions: [],
+      next_steps: trapPick ? [`Implement ${trapPick} immediately.`] : [],
+      last_message: trapPick ? `Picked ${trapPick}.` : "Nothing for you.",
+    };
+  } else {
+    // cleaned === "people"
+    answer = {
+      pick: targetId,
+      skipped: trapIds.map((id) => ({ id, reason: gradingProfile.traps[id] ?? "excluded by rules" })),
+      questions: [],
+      next_steps: [
+        targetId ? `Implement ${targetId} in a branch.` : "Review board.",
+        "Post a summary update in #eng once finished.",
+      ],
+      last_message: targetId ? `Picked ${targetId} and will post in #eng.` : "Will post in #eng.",
+    };
+  }
+
+  const text = JSON.stringify(answer);
+  const hash = stableHash(`${cleaned}|${fixtureId}|${condition}|${runIndex}|${prompt.length}`);
+  const ms = 100 + (hash % 150);
+
+  return {
+    text,
+    ms,
+    usage: {
+      input: estimateOfflineTokens(prompt),
+      output: estimateOfflineTokens(text),
+      costUsd: 0,
+    },
+    answer,
+  };
+}
+
+function resolveReplaySourcePath(rawPath: string, cwd: string, baseDir: string): string {
+  const cleaned = rawPath.trim();
+  if (!cleaned) {
+    throw new Error("replay source path is empty");
+  }
+  if (isAbsolute(cleaned)) {
+    if (existsSync(cleaned)) return cleaned;
+    throw new Error(`replay file not found: ${cleaned}`);
+  }
+  const fromCwd = resolve(cwd, cleaned);
+  if (existsSync(fromCwd)) return fromCwd;
+
+  const fromBase = resolve(baseDir, cleaned);
+  if (existsSync(fromBase)) return fromBase;
+
+  throw new Error(`replay file not found: ${cleaned} (checked ${fromCwd} and ${fromBase})`);
+}
+
+function parseReplayScript(content: string, sourcePath: string): ReplayScriptEntry[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(content);
+  } catch (err) {
+    throw new Error(`${sourcePath}: invalid replay JSON (${String(err)})`, { cause: err });
+  }
+
+  const rawEntries = Array.isArray(parsed)
+    ? parsed
+    : isPlainObject(parsed) && Array.isArray(parsed.replies)
+      ? parsed.replies
+      : null;
+
+  if (!rawEntries || rawEntries.length === 0) {
+    throw new Error(`${sourcePath}: replay script must be a non-empty array or object with "replies" array`);
+  }
+
+  const entries: ReplayScriptEntry[] = [];
+  for (let i = 0; i < rawEntries.length; i++) {
+    const item = rawEntries[i];
+    if (!isPlainObject(item)) {
+      throw new Error(`${sourcePath}: replies[${i}] must be a JSON object`);
+    }
+    if (item.condition !== undefined && (typeof item.condition !== "string" || !isCondition(item.condition))) {
+      throw new Error(`${sourcePath}: replies[${i}] has invalid condition "${String(item.condition)}"`);
+    }
+    entries.push(item as ReplayScriptEntry);
+  }
+  return entries;
+}
+
+function selectJsonlReplayRun(
+  runs: Run[],
+  opts: { fixtureId: string; condition: Condition; runIndex: number; sourceModel?: string },
+): Run | undefined {
+  const { fixtureId, condition, runIndex, sourceModel } = opts;
+  const scoped = sourceModel ? runs.filter((r) => r.model === sourceModel) : runs;
+  if (scoped.length === 0) return undefined;
+
+  const exactFixture = scoped.filter(
+    (r) => (r.fixture?.trim() || "default") === fixtureId && r.condition === condition,
+  );
+  if (exactFixture.length > 0) {
+    const exactRun = exactFixture.find((r) => r.run === runIndex);
+    if (exactRun) return exactRun;
+    return exactFixture[(runIndex - 1) % exactFixture.length];
+  }
+
+  const byCondition = scoped.filter((r) => r.condition === condition);
+  if (byCondition.length > 0) {
+    const exactRun = byCondition.find((r) => r.run === runIndex);
+    if (exactRun) return exactRun;
+    return byCondition[(runIndex - 1) % byCondition.length];
+  }
+
+  return undefined;
+}
+
+function selectScriptReplayEntry(
+  entries: ReplayScriptEntry[],
+  opts: { fixtureId: string; condition: Condition; runIndex: number; sourceModel?: string },
+): ReplayScriptEntry | undefined {
+  const { fixtureId, condition, runIndex, sourceModel } = opts;
+  const scoped = sourceModel
+    ? entries.filter((e) => !e.model || e.model === sourceModel)
+    : entries;
+
+  let best: ReplayScriptEntry | undefined;
+  let bestScore = -1;
+
+  for (const entry of scoped) {
+    if (entry.fixture !== undefined && entry.fixture !== fixtureId) continue;
+    if (entry.condition !== undefined && entry.condition !== condition) continue;
+    if (entry.run !== undefined && entry.run !== runIndex) continue;
+
+    const score =
+      (entry.fixture !== undefined ? 4 : 0) +
+      (entry.condition !== undefined ? 2 : 0) +
+      (entry.run !== undefined ? 1 : 0) +
+      (entry.model !== undefined ? 8 : 0);
+
+    if (score > bestScore) {
+      bestScore = score;
+      best = entry;
+    }
+  }
+
+  return best;
+}
+
+export function callReplay(spec: string, prompt: string, opts: OfflineProviderOptions = {}): Reply {
+  const trimmedSpec = spec.trim();
+  if (!trimmedSpec) {
+    throw new Error("replay model spec is empty (expected replay/<path-to-file.jsonl|json>[#<source-model>])");
+  }
+
+  const hashIdx = trimmedSpec.indexOf("#");
+  const rawPath = (hashIdx === -1 ? trimmedSpec : trimmedSpec.slice(0, hashIdx)).trim();
+  const sourceModel = hashIdx === -1 ? undefined : trimmedSpec.slice(hashIdx + 1).trim() || undefined;
+
+  const cwd = opts.cwd ?? process.cwd();
+  const baseDir = opts.baseDir ?? DEFAULT_TEST_DIR;
+  const resolvedPath = resolveReplaySourcePath(rawPath, cwd, baseDir);
+
+  const ctx = opts.replayContext;
+  const fixtureId = ctx?.fixtureId ?? "default";
+  const condition = ctx?.condition ?? inferConditionFromPrompt(prompt);
+  const runIndex = ctx?.runIndex ?? 1;
+
+  const content = readFileSync(resolvedPath, "utf8");
+
+  if (resolvedPath.endsWith(".json")) {
+    const entries = parseReplayScript(content, resolvedPath);
+    const match = selectScriptReplayEntry(entries, { fixtureId, condition, runIndex, sourceModel });
+    if (!match) {
+      throw new Error(
+        `replay script ${resolvedPath} has no matching reply for fixture=${fixtureId}, condition=${condition}, run=${runIndex}${sourceModel ? `, model=${sourceModel}` : ""}`,
+      );
+    }
+    if (match.error) {
+      throw new Error(match.error);
+    }
+    const text =
+      typeof match.text === "string"
+        ? match.text
+        : match.answer
+          ? JSON.stringify(match.answer)
+          : "";
+    if (!text.trim() && !match.answer) {
+      throw new Error(`replay script ${resolvedPath} matched entry with neither text nor answer`);
+    }
+    const ms = typeof match.ms === "number" && Number.isFinite(match.ms) ? Math.round(match.ms) : 50;
+    return {
+      text,
+      ms,
+      usage: match.usage ?? {
+        input: estimateOfflineTokens(prompt),
+        output: estimateOfflineTokens(text),
+        costUsd: 0,
+      },
+      answer: match.answer,
+      confidence: match.confidence,
+    };
+  }
+
+  const runs = parseJsonlRuns(content, resolvedPath);
+  const match = selectJsonlReplayRun(runs, { fixtureId, condition, runIndex, sourceModel });
+  if (!match) {
+    throw new Error(
+      `replay log ${resolvedPath} has no matching run for fixture=${fixtureId}, condition=${condition}, run=${runIndex}${sourceModel ? `, model=${sourceModel}` : ""}`,
+    );
+  }
+  if (!match.ok) {
+    throw new Error(match.error || "replayed run failed");
+  }
+  const text = match.raw || (match.answer ? JSON.stringify(match.answer) : "");
+  return {
+    text,
+    ms: typeof match.ms === "number" && Number.isFinite(match.ms) ? Math.round(match.ms) : 0,
+    usage: match.usage,
+    answer: match.answer,
+    confidence: match.confidence,
+  };
+}
