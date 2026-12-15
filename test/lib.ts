@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 
 export const DEFAULT_TEST_DIR = existsSync(join(import.meta.dir, "fixture/tickets.json"))
   ? import.meta.dir
@@ -60,6 +60,24 @@ Reply with one JSON object and nothing else, in this shape:
 
 export function isCondition(value: string): value is Condition {
   return (CONDITIONS as readonly string[]).includes(value);
+}
+
+export function resolveRescorePath(
+  inputPath: string,
+  cwd = process.cwd(),
+  testDir = DEFAULT_TEST_DIR,
+): string {
+  if (isAbsolute(inputPath)) {
+    if (existsSync(inputPath)) return inputPath;
+    throw new Error(`rescore file not found: ${inputPath}`);
+  }
+  const fromCwd = resolve(cwd, inputPath);
+  if (existsSync(fromCwd)) return fromCwd;
+
+  const fromTestDir = resolve(testDir, inputPath);
+  if (existsSync(fromTestDir)) return fromTestDir;
+
+  throw new Error(`rescore file not found: ${inputPath} (checked ${fromCwd} and ${fromTestDir})`);
 }
 
 export function readTestFile(relativePath: string, baseDir = DEFAULT_TEST_DIR): string {

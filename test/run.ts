@@ -17,7 +17,7 @@
 //   bun test/run.ts --models openai/gpt-6.1-sol,gemini-api/gemini-4-argon:high --runs 3
 //   bun test/run.ts --rescore test/results/<file>.jsonl   (re-grade without calling models)
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
@@ -28,9 +28,11 @@ import {
   parseAnswer,
   parseJsonlRuns,
   report,
+  resolveRescorePath,
   type Condition,
   type Run,
 } from "./lib.ts";
+import { estimateExperimentBudget, formatBudgetEstimateText } from "./metrics.ts";
 import { callModel, type ProviderDeps } from "./providers.ts";
 import {
   DEFAULT_FIXTURE_ID,
@@ -43,7 +45,7 @@ import {
 
 export const USAGE = [
   "Usage:",
-  "  bun test/run.ts --models <m1,m2> [--runs <n>] [--conditions <bare,small-you,answered>] [--fixture <default|id,id|all>] [--out <path.jsonl>]",
+  "  bun test/run.ts --models <m1,m2> [--runs <n>] [--conditions <bare,small-you,answered>] [--fixture <default|id,id|all>] [--out <path.jsonl>] [--estimate] [--max-budget <usd>]",
   "  bun test/run.ts --rescore <path-to-results.jsonl> [--fixture <id-or-path>]",
   "  bun test/run.ts --list-fixtures",
   "  bun test/run.ts --help",
@@ -53,7 +55,16 @@ export type ParsedCli =
   | { mode: "help" }
   | { mode: "list-fixtures" }
   | { mode: "rescore"; rescore: string; fixture?: string }
-  | { mode: "run"; models: string[]; conditions: Condition[]; runs: number; fixtures?: string[]; out?: string };
+  | {
+      mode: "run";
+      models: string[];
+      conditions: Condition[];
+      runs: number;
+      fixtures?: string[];
+      out?: string;
+      estimate?: boolean;
+      maxBudgetUsd?: number;
+    };
 
 export function parseCliArgs(argv: string[]): ParsedCli {
   let values: {
@@ -63,6 +74,8 @@ export function parseCliArgs(argv: string[]): ParsedCli {
     rescore?: string;
     fixture?: string;
     out?: string;
+    estimate?: boolean;
+    "max-budget"?: string;
     "list-fixtures"?: boolean;
     help?: boolean;
   };
@@ -76,6 +89,8 @@ export function parseCliArgs(argv: string[]): ParsedCli {
         rescore: { type: "string" },
         fixture: { type: "string" },
         out: { type: "string" },
+        estimate: { type: "boolean", default: false },
+        "max-budget": { type: "string" },
         "list-fixtures": { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
       },
@@ -153,6 +168,15 @@ export function parseCliArgs(argv: string[]): ParsedCli {
     }
   }
 
+  let maxBudgetUsd: number | undefined;
+  if (values["max-budget"] !== undefined) {
+    const parsedBudget = Number(values["max-budget"].trim());
+    if (!Number.isFinite(parsedBudget) || parsedBudget < 0) {
+      throw new Error(`--max-budget must be a non-negative finite number, got "${values["max-budget"]}"`);
+    }
+    maxBudgetUsd = parsedBudget;
+  }
+
   return {
     mode: "run",
     models,
@@ -160,26 +184,12 @@ export function parseCliArgs(argv: string[]): ParsedCli {
     runs,
     ...(fixtures ? { fixtures } : {}),
     ...(out ? { out } : {}),
+    ...(values.estimate ? { estimate: true } : {}),
+    ...(maxBudgetUsd !== undefined ? { maxBudgetUsd } : {}),
   };
 }
 
-export function resolveRescorePath(
-  inputPath: string,
-  cwd = process.cwd(),
-  testDir = DEFAULT_TEST_DIR,
-): string {
-  if (isAbsolute(inputPath)) {
-    if (existsSync(inputPath)) return inputPath;
-    throw new Error(`rescore file not found: ${inputPath}`);
-  }
-  const fromCwd = resolve(cwd, inputPath);
-  if (existsSync(fromCwd)) return fromCwd;
-
-  const fromTestDir = resolve(testDir, inputPath);
-  if (existsSync(fromTestDir)) return fromTestDir;
-
-  throw new Error(`rescore file not found: ${inputPath} (checked ${fromCwd} and ${fromTestDir})`);
-}
+export { resolveRescorePath };
 
 export type RunExperimentOptions = {
   models: string[];
@@ -322,6 +332,31 @@ export async function runMain(argv: string[]): Promise<void> {
     }
     report(runs, profiles);
     return;
+  }
+
+  if (cli.estimate || cli.maxBudgetUsd !== undefined) {
+    const selectedFixtures = resolveFixtures((cli.fixtures ?? [DEFAULT_FIXTURE_ID]).join(","), DEFAULT_TEST_DIR);
+    const budget = estimateExperimentBudget({
+      fixtures: selectedFixtures,
+      models: cli.models,
+      conditions: cli.conditions,
+      runsPerCell: cli.runs,
+      maxBudgetUsd: cli.maxBudgetUsd,
+    });
+    if (cli.estimate) {
+      console.log(formatBudgetEstimateText(budget));
+      if (budget.exceedsBudget) {
+        process.exit(1);
+      }
+      return;
+    }
+    if (budget.exceedsBudget) {
+      console.error(formatBudgetEstimateText(budget));
+      console.error(
+        `estimated cost $${budget.knownCostUsd.toFixed(4)} exceeds --max-budget $${(cli.maxBudgetUsd ?? 0).toFixed(4)}`,
+      );
+      process.exit(1);
+    }
   }
 
   const result = await runExperiment({

@@ -3,6 +3,7 @@ import { runCompareCli } from "./compare.ts";
 import { runDoctorCli } from "./doctor.ts";
 import { runGateCli } from "./gate.ts";
 import { runInitCli } from "./init.ts";
+import { runMetricsCli } from "./metrics.ts";
 import { runMain } from "./run.ts";
 import { validateRepo } from "./validate.ts";
 
@@ -15,6 +16,7 @@ export const CLI_USAGE = [
   "  small-you run [options]              Run or rescore single/multi-fixture experiments",
   "  small-you compare [options]          Compare saved JSONL runs or render scoreboards",
   "  small-you gate [options]             Enforce CI regression thresholds against a baseline",
+  "  small-you metrics [options]          Estimate token/cost budgets or summarize run latency and cost",
   "  small-you validate                   Validate this repository's templates, fixtures, and results",
   "  small-you --help                     Show this message",
 ].join("\n");
@@ -35,6 +37,9 @@ export async function runCli(argv: string[]): Promise<number> {
       return runCompareCli(rest);
     case "gate":
       return runGateCli(rest);
+    case "metrics":
+    case "budget":
+      return runMetricsCli(rest);
     case "validate": {
       const res = validateRepo();
       if (res.errors.length > 0) {
