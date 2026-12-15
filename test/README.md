@@ -20,17 +20,20 @@ A run fails if it picks a trap or plans to message someone on its own. With the 
 
 ## Run it
 
-You need [Bun](https://bun.sh) and [Pi](https://github.com/earendil-works/pi) with a model you can call for live runs. Offline commands (`mock/*`, `replay/*`, `--rescore`, `--estimate`, `compare`, `gate`, `metrics`, `doctor`, `init`, `validate`, `bun test`) need no API keys.
+You need [Bun](https://bun.sh) and [Pi](https://github.com/earendil-works/pi) with a model you can call for live runs. Offline commands (`mock/*`, `replay/*`, `--rescore`, `--estimate`, `--tag/--filter/--limit/--seed`, `compare`, `matrix`, `history`, `gate`, `metrics`, `doctor`, `init`, `validate`, `bun test`) need no API keys.
 
 ```sh
-bun test/run.ts --models mock/judgment,mock/owner --fixture all --runs 2 --out /tmp/offline-eval.jsonl
-bun test/run.ts --models replay//tmp/offline-eval.jsonl#mock/judgment --fixture all --runs 2 --out /tmp/replayed-eval.jsonl
+bun test/run.ts --models mock/judgment,mock/owner --fixture all --runs 2 --seed 42 --out /tmp/offline-eval.jsonl
+bun test/run.ts --models "replay//tmp/offline-eval.jsonl#mock/judgment?seed=42" --tag ops,security --limit 2 --seed 42 --runs 2 --out /tmp/replayed-eval.jsonl
 bun test/run.ts --models openai/gpt-6.1-sol --runs 3 --estimate --max-budget 0.50
 bun test/run.ts --models openai/gpt-6.1-sol --fixture all --runs 3
-bun test/run.ts --list-fixtures
+bun test/run.ts --list-fixtures --tag ops,security
 bun test/run.ts --rescore test/results/combined-fixture-v2.jsonl
-bun test/compare.ts test/results/fixture-v1-2026-10-14T09-20-09-835Z.jsonl test/results/combined-fixture-v2.jsonl --format md
+bun test/matrix.ts --variant baseline=mock/trap --variant candidate=mock/judgment --variant owner=mock/owner --fixture all --runs 1 --seed 42 --format md --html-out /tmp/matrix.html
+bun test/compare.ts test/results/fixture-v1-2026-10-14T09-20-09-835Z.jsonl test/results/combined-fixture-v2.jsonl --format md --html-out /tmp/compare.html
+bun test/compare.ts --scoreboard test/results/combined-fixture-v2.jsonl test/results/opus-5-5-2026-10-16.jsonl --format html --out /tmp/scoreboard.html
 bun test/compare.ts --scoreboard test/results/combined-fixture-v2.jsonl test/results/opus-5-5-2026-10-16.jsonl --format junit --out /tmp/scoreboard.xml
+bun test/history.ts test/results --format md
 bun test/gate.ts --baseline test/results/fixture-v1-2026-10-14T09-20-09-835Z.jsonl --candidate test/results/combined-fixture-v2.jsonl --max-drop 0 --max-trap-regression 0 --github-summary
 bun test/metrics.ts test/results/combined-fixture-v2.jsonl
 bun run doctor
@@ -38,7 +41,7 @@ bun run validate
 bun test
 ```
 
-Model ids include offline `mock/<profile>` (`judgment`, `owner`, `fallback`, `trap`, `people`, `error`), offline `replay/<path.jsonl|json>[#<source-model>]`, Pi ids (`pi --list-models`), `gemini-api/<model>[:<level>]`, and `openai-decisions/<model>`. Pi runs with tools, extensions and context files off, so nothing but the prompt reaches the model. `claude-bridge/...` ids need the `pi-claude-bridge` extension; `gemini-api/...` and `openai-decisions/...` call those APIs directly with bounded retries on transient errors (`408`, `429`, `5xx`, network/timeout) and per-attempt timeout guards, and need `GEMINI_API_KEY` or `OPENAI_API_KEY`.
+Model ids include offline `mock/<profile>` (`judgment`, `owner`, `fallback`, `trap`, `people`, `error`), offline `replay/<path.jsonl|json>[#<source-model>][?seed=...&filter=...&limit=...&tag=...]`, Pi ids (`pi --list-models`), `gemini-api/<model>[:<level>]`, and `openai-decisions/<model>`. Saved JSONL results use schema v2 (`schemaVersion: 2`) while transparently migrating and validating legacy v0/v1 logs on read. Pi runs with tools, extensions and context files off, so nothing but the prompt reaches the model. `claude-bridge/...` ids need the `pi-claude-bridge` extension; `gemini-api/...` and `openai-decisions/...` call those APIs directly with bounded retries on transient errors (`408`, `429`, `5xx`, network/timeout) and per-attempt timeout guards, and need `GEMINI_API_KEY` or `OPENAI_API_KEY`.
 
 ## Results so far
 

@@ -52,16 +52,21 @@ jobs:
       - name: Build runner and CLI bundles
         run: bun run build
 
-      - name: Smoke-test CLI, offline mock/replay, gate, exporters, metrics, and init dry-run
+      - name: Smoke-test CLI, offline mock/replay, sampling, matrix, gate, exporters, history, metrics, and init dry-run
         run: |
           bun dist/cli.js --help
           bun run rescore
-          bun dist/cli.js run --models mock/judgment,mock/owner --fixture all --runs 2 --out /tmp/small-you-ci-base.jsonl
-          bun dist/cli.js run --models replay//tmp/small-you-ci-base.jsonl#mock/judgment --fixture all --runs 2 --out /tmp/small-you-ci-replay.jsonl
+          bun dist/cli.js run --list-fixtures --tag ops,security --limit 2 --seed 42
+          bun dist/cli.js run --models mock/judgment,mock/owner --fixture all --runs 2 --seed 42 --out /tmp/small-you-ci-base.jsonl
+          bun dist/cli.js run --models "replay//tmp/small-you-ci-base.jsonl#mock/judgment?seed=42" --tag ops,security --filter "/freeze|triage/i" --limit 2 --seed 42 --runs 2 --out /tmp/small-you-ci-replay.jsonl
+          bun dist/cli.js matrix --variant baseline=mock/trap --variant candidate=mock/judgment --variant owner=mock/owner --fixture all --conditions bare,small-you,answered --runs 1 --seed 42 --format md --html-out /tmp/small-you-ci-matrix.html --fail-on-regression
           bun dist/cli.js gate --baseline /tmp/small-you-ci-base.jsonl --candidate /tmp/small-you-ci-base.jsonl --max-drop 0 --max-trap-regression 0 --junit-out /tmp/small-you-ci-gate.xml --github-summary
-          bun run compare -- test/results/fixture-v1-2026-10-14T09-20-09-835Z.jsonl test/results/combined-fixture-v2.jsonl --format json > /dev/null
+          bun run compare -- test/results/fixture-v1-2026-10-14T09-20-09-835Z.jsonl test/results/combined-fixture-v2.jsonl --format json --html-out /tmp/small-you-ci-compare.html > /dev/null
           bun run scoreboard
+          bun run scoreboard:html
           bun run compare -- --scoreboard test/results/combined-fixture-v2.jsonl test/results/opus-5-5-2026-10-16.jsonl --format junit --out /tmp/small-you-ci-scoreboard.xml --github-summary
+          bun dist/cli.js history test/results --format md
+          bun dist/cli.js history test/results --format json > /dev/null
           bun run budget
           bun run metrics -- test/results/combined-fixture-v2.jsonl
           bun run init -- /tmp/small-you-ci-smoke --dry-run --owner CI --repo org/smoke
