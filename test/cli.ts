@@ -11,6 +11,7 @@ import { runCompareCli } from "./compare.ts";
 import { runDiffPromptsCli } from "./diff-prompts.ts";
 import { runDoctorCli } from "./doctor.ts";
 import { runExportCli } from "./export.ts";
+import { runExportCoverageCli } from "./export-coverage.ts";
 import { runAnalyzeFailuresCli } from "./failures.ts";
 import { runGateCli } from "./gate.ts";
 import { runGraphFixturesCli } from "./graph-fixtures.ts";
@@ -77,6 +78,7 @@ export const CLI_USAGE = [
   "  small-you export [targets] [opts]    Export scored experiment results as RFC 4180 CSV or JSONL",
   "  small-you export-sarif [options]     Export eval failures, doctor diagnostics, and scrub findings as SARIF 2.1.0",
   "  small-you export-scorecard [opts]    Render deterministic Markdown scorecards and monochrome SVG badges",
+  "  small-you export-coverage [opts]     Generate monochrome Persona x Trap x Channel coverage heatmaps",
   "  small-you prune-runs [dir] [opts]    Prune old saved eval runs with baseline and symlink guards",
   "  small-you analyze-failures [opts]    Classify failed eval cases by root cause and cluster mistakes",
   "  small-you scrub [targets] [opts]     Detect and redact PII, tokens, webhooks, and private paths",
@@ -161,6 +163,8 @@ export async function runCli(argv: string[]): Promise<number> {
       return runExportSarifCli(rest);
     case "export-scorecard":
       return runExportScorecardCli(rest);
+    case "export-coverage":
+      return runExportCoverageCli(rest);
     case "prune-runs":
       return runPruneRunsCli(rest);
     case "analyze-failures":
