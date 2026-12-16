@@ -15,11 +15,15 @@
     "build": "bun build test/run.ts --target bun --outdir dist && bun build test/cli.ts --target bun --outdir dist",
     "validate": "bun test/validate.ts",
     "doctor": "bun test/doctor.ts --strict",
+    "audit-persona": "bun test/audit-persona.ts",
+    "mutate-fixtures": "bun test/mutate.ts",
     "diff-prompts": "bun test/diff-prompts.ts",
     "list-fixtures": "bun test/inspect.ts list-fixtures",
     "show-fixture": "bun test/inspect.ts show-fixture",
     "lock-fixtures": "bun test/lockfile.ts",
     "lock-fixtures:verify": "bun test/lockfile.ts --verify",
+    "plan-shards": "bun test/shards.ts plan-shards",
+    "merge-runs": "bun test/shards.ts merge-runs",
     "compare": "bun test/compare.ts",
     "matrix": "bun test/matrix.ts",
     "matrix:smoke": "bun test/matrix.ts --variant baseline=mock/trap --variant candidate=mock/judgment --variant owner=mock/owner --fixture all --conditions bare,small-you,answered --runs 1 --seed 42 --format md",
@@ -27,6 +31,8 @@
     "bisect-runs": "bun test/bisect.ts",
     "stability": "bun test/stability.ts",
     "export": "bun test/export.ts",
+    "export-sarif": "bun test/sarif.ts",
+    "prune-runs": "bun test/prune.ts",
     "analyze-failures": "bun test/failures.ts",
     "scrub": "bun test/scrubber.ts",
     "scrub:check": "bun test/scrubber.ts --check",
@@ -40,7 +46,7 @@
     "rescore": "bun test/run.ts --rescore test/results/combined-fixture-v2.jsonl",
     "scoreboard": "bun test/compare.ts --scoreboard test/results/combined-fixture-v2.jsonl test/results/opus-5-5-2026-10-16.jsonl --format md",
     "scoreboard:html": "bun test/compare.ts --scoreboard test/results/combined-fixture-v2.jsonl test/results/opus-5-5-2026-10-16.jsonl --format html --out /tmp/small-you-scoreboard.html",
-    "check": "bun run typecheck && bun run lint && bun run lint:sh && bun run validate && bun run doctor && bun run scrub:check && bun run lock-fixtures:verify && bun test && bun run build"
+    "check": "bun run typecheck && bun run lint && bun run lint:sh && bun run validate && bun run doctor && bun run scrub:check && bun run lock-fixtures:verify && bun run mutate-fixtures && bun test && bun run build"
   },
   "devDependencies": {
     "@types/bun": "^1.4.2",

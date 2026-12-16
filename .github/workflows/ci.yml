@@ -52,13 +52,16 @@ jobs:
       - name: Verify canonical fixture lockfile
         run: bun run lock-fixtures:verify
 
+      - name: Verify parser and grader perturbation invariance
+        run: bun run mutate-fixtures -- --seed 42 --trials 3
+
       - name: Run offline unit and shell integration tests
         run: bun test
 
       - name: Build runner and CLI bundles
         run: bun run build
 
-      - name: Smoke-test CLI, offline mock/replay, sampling, diff-prompts, inspector, lockfile, scrubber, failures, scoring, bisect, export, stability, matrix, gate, history, metrics, and init dry-run
+      - name: Smoke-test CLI, offline mock/replay, sampling, diff-prompts, audit-persona, mutate-fixtures, shards, sarif, prune-runs, inspector, lockfile, scrubber, failures, scoring, bisect, export, stability, matrix, gate, history, metrics, and init dry-run
         run: |
           bun dist/cli.js --help
           bun run rescore
@@ -66,6 +69,20 @@ jobs:
           bun dist/cli.js show-fixture release-freeze --json > /dev/null
           bun dist/cli.js lock-fixtures --verify --format json > /dev/null
           bun dist/cli.js scrub --check --format json > /dev/null
+          bun dist/cli.js audit-persona --fixture all --format json > /dev/null
+          bun dist/cli.js audit-persona --fixture pr-triage --min-coverage 50 --fail-on-redundant --format md > /dev/null
+          bun dist/cli.js mutate-fixtures --fixture all --seed 42 --trials 3 --format md > /dev/null
+          bun dist/cli.js plan-shards --shards 2 --fixture all --models mock/owner --runs 1 --format json --out /tmp/small-you-ci-plan.json
+          SHARD0=$(bun dist/cli.js plan-shards --shards 2 --fixture all --shard-index 0)
+          SHARD1=$(bun dist/cli.js plan-shards --shards 2 --fixture all --shard-index 1)
+          bun dist/cli.js run --models mock/owner --fixture "$SHARD0" --runs 1 --seed 42 --out /tmp/small-you-ci-shard-0.jsonl
+          bun dist/cli.js run --models mock/owner --fixture "$SHARD1" --runs 1 --seed 42 --out /tmp/small-you-ci-shard-1.jsonl
+          bun dist/cli.js merge-runs /tmp/small-you-ci-shard-1.jsonl /tmp/small-you-ci-shard-0.jsonl --plan /tmp/small-you-ci-plan.json --format json --out /tmp/small-you-ci-merged.json --jsonl-out /tmp/small-you-ci-merged.jsonl
+          bun dist/cli.js export-sarif --doctor --strict --scrub --fail-on-findings --out /tmp/small-you-ci-repo.sarif
+          bun dist/cli.js export-sarif --validate /tmp/small-you-ci-repo.sarif > /dev/null
+          bun dist/cli.js export-sarif --runs test/results/combined-fixture-v2.jsonl --out /tmp/small-you-ci-eval.sarif
+          bun dist/cli.js export-sarif --validate /tmp/small-you-ci-eval.sarif > /dev/null
+          bun dist/cli.js prune-runs test/results --keep-latest 5 --dry-run --fail-on-guard --format json > /dev/null
           bun dist/cli.js diff-prompts fixture:default fixture:release-freeze --fixture release-freeze --format md > /dev/null
           bun dist/cli.js run --list-fixtures --tag ops,security --limit 2 --seed 42
           bun dist/cli.js run --models mock/judgment,mock/owner --fixture all --runs 2 --seed 42 --out /tmp/small-you-ci-base.jsonl
