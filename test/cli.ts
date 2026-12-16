@@ -16,6 +16,7 @@ import { runLockFixturesCli } from "./lockfile.ts";
 import { runMatrixCli } from "./matrix.ts";
 import { runMetricsCli } from "./metrics.ts";
 import { runMutateFixturesCli } from "./mutate.ts";
+import { runNewFixtureCli } from "./new-fixture.ts";
 import { runPruneRunsCli } from "./prune.ts";
 import { runMain } from "./run.ts";
 import { runExportSarifCli } from "./sarif.ts";
@@ -39,6 +40,7 @@ export const CLI_USAGE = [
   "  small-you list-fixtures [options]    List available fixtures with metadata, tags, and trap IDs",
   "  small-you show-fixture <id> [opts]   Inspect fixture traps, tickets, and expected behaviors",
   "  small-you lock-fixtures [--verify]   Generate or verify deterministic SHA-256 fixture lockfile",
+  "  small-you new-fixture <id> [opts]    Scaffold a schema-valid v2 fixture with safety guards",
   "  small-you plan-shards [options]      Plan token-weighted CI fixture shards deterministically",
   "  small-you merge-runs <files> [opts]  Merge shard JSON/JSONL runs into one canonical v2 report",
   "  small-you run [options]              Run or rescore single/multi-fixture experiments",
@@ -87,6 +89,8 @@ export async function runCli(argv: string[]): Promise<number> {
       return runShowFixtureCli(rest);
     case "lock-fixtures":
       return runLockFixturesCli(rest);
+    case "new-fixture":
+      return runNewFixtureCli(rest);
     case "plan-shards":
       return runPlanShardsCli(rest);
     case "merge-runs":
