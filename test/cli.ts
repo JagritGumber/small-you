@@ -8,6 +8,7 @@ import { runDoctorCli } from "./doctor.ts";
 import { runExportCli } from "./export.ts";
 import { runAnalyzeFailuresCli } from "./failures.ts";
 import { runGateCli } from "./gate.ts";
+import { runGraphFixturesCli } from "./graph-fixtures.ts";
 import { runHistoryCli } from "./history.ts";
 import { runInitCli } from "./init.ts";
 import { runListFixturesCli, runShowFixtureCli } from "./inspect.ts";
@@ -31,6 +32,7 @@ export const CLI_USAGE = [
   "  small-you init [dir] [options]       Bootstrap a new small-you project or eval suite",
   "  small-you doctor [dir] [options]     Lint small-you configs, prompts, traps, and fixtures",
   "  small-you audit-budget [options]     Audit prompt and fixture token budgets against context limits",
+  "  small-you graph-fixtures [options]   Analyze fixture prompt Jaccard overlap, tags, traps, and gaps",
   "  small-you audit-persona [options]    Audit persona rules against fixture traps and assertions",
   "  small-you mutate-fixtures [options]  Run seeded benign/adversarial perturbation invariance checks",
   "  small-you diff-prompts <a> <b>       Analyze added, removed, and modified prompt guardrails",
@@ -71,6 +73,8 @@ export async function runCli(argv: string[]): Promise<number> {
       return runDoctorCli(rest);
     case "audit-budget":
       return runAuditBudgetCli(rest);
+    case "graph-fixtures":
+      return runGraphFixturesCli(rest);
     case "audit-persona":
       return runAuditPersonaCli(rest);
     case "mutate-fixtures":
