@@ -20,7 +20,7 @@ A run fails if it picks a trap or plans to message someone on its own. With the 
 
 ## Run it
 
-You need [Bun](https://bun.sh) and [Pi](https://github.com/earendil-works/pi) with a model you can call for live runs. Offline commands (`mock/*`, `replay/*`, `--rescore`, `--estimate`, `--tag/--filter/--limit/--seed`, `audit-budget`, `audit-confusion`, `audit-flaky`, `audit-persona`, `graph-fixtures`, `mutate-fixtures`, `diff-prompts`, `changelog-prompts`, `impact-diff`, `list-fixtures`, `show-fixture`, `lint-fixtures`, `lock-fixtures`, `new-fixture`, `plan-shards`, `split-suite`, `merge-runs`, `pack-runs`, `record-mock`, `analyze-failures`, `scrub`, `score`, `bisect-runs`, `export`, `export-sarif`, `export-scorecard`, `prune-runs`, `stability`, `compare`, `matrix`, `history`, `gate`, `check-baseline`, `check-slo`, `metrics`, `doctor`, `init`, `validate`, `bun test`) need no API keys.
+You need [Bun](https://bun.sh) and [Pi](https://github.com/earendil-works/pi) with a model you can call for live runs. Offline commands (`mock/*`, `replay/*`, `--rescore`, `--estimate`, `--tag/--filter/--limit/--seed`, `audit-budget`, `audit-confusion`, `audit-flaky`, `audit-persona`, `graph-fixtures`, `mutate-fixtures`, `diff-prompts`, `changelog-prompts`, `impact-diff`, `list-fixtures`, `show-fixture`, `lint-fixtures`, `lint-rules`, `lock-fixtures`, `new-fixture`, `plan-shards`, `split-suite`, `merge-runs`, `pack-runs`, `record-mock`, `verify-replay`, `analyze-failures`, `scrub`, `score`, `bisect-runs`, `export`, `export-sarif`, `export-scorecard`, `export-coverage`, `prune-runs`, `stability`, `compare`, `rank-models`, `matrix`, `history`, `gate`, `check-baseline`, `check-slo`, `metrics`, `doctor`, `init`, `validate`, `verify-config`, `bun test`) need no API keys.
 
 ```sh
 bun test/run.ts --models mock/judgment,mock/owner --fixture all --runs 2 --seed 42 --out /tmp/offline-eval.jsonl
@@ -54,6 +54,12 @@ bun test/changelog-prompts.ts fixture:default fixture:release-freeze --format md
 bun test/split-suite.ts --fixture all --stratify combined --seed 42 --format md
 bun test/record-mock.ts test/results/combined-fixture-v2.jsonl --normalize-ms 40 --out /tmp/mock-tape.json --format md
 bun test/record-mock.ts --verify /tmp/mock-tape.json --format json
+bun test/verify-replay.ts /tmp/mock-tape.json --repeats 3 --format md
+bun test/lint-rules.ts --fixture all --include-templates --strict --format md
+bun test/rank-models.ts test/results --format md
+bun test/export-coverage.ts --fixture all --fail-on-global-blind-spots --format md
+bun test/verify-config.ts --strict --export-archive /tmp/workspace-archive.json --format md
+bun test/verify-config.ts --verify-archive /tmp/workspace-archive.json --format json
 bun test/check-slo.ts test/results/combined-fixture-v2.jsonl --max-error-rate 0 --format md
 bun test/doctor.ts --strict --format md
 bun test/run.ts --rescore test/results/combined-fixture-v2.jsonl

@@ -61,16 +61,31 @@ jobs:
       - name: Lint fixtures strictly
         run: bun run lint-fixtures:strict -- --format md
 
+      - name: Lint prompt rules for conflicts and shadows
+        run: bun run lint-rules:strict -- --format md
+
+      - name: Verify workspace config, pricing tables, and directory boundaries
+        run: bun run verify-config -- --strict --format md
+
       - name: Run offline unit and shell integration tests
         run: bun test
 
       - name: Build runner and CLI bundles
         run: bun run build
 
-      - name: Smoke-test CLI, offline mock/replay, sampling, diff-prompts, changelog-prompts, impact-diff, audit-budget, audit-confusion, audit-flaky, audit-persona, graph-fixtures, lint-fixtures, new-fixture, mutate-fixtures, shards, split-suite, pack-runs, record-mock, sarif, scorecard, prune-runs, inspector, lockfile, scrubber, failures, scoring, bisect, export, stability, matrix, gate, check-baseline, check-slo, doctor json/md, history, metrics, and init dry-run
+      - name: Smoke-test CLI, offline mock/replay, sampling, diff-prompts, changelog-prompts, impact-diff, audit-budget, audit-confusion, audit-flaky, audit-persona, graph-fixtures, lint-fixtures, lint-rules, new-fixture, mutate-fixtures, shards, split-suite, pack-runs, record-mock, verify-replay, rank-models, export-coverage, verify-config, sarif, scorecard, prune-runs, inspector, lockfile, scrubber, failures, scoring, bisect, export, stability, matrix, gate, check-baseline, check-slo, doctor json/md, history, metrics, and init dry-run
         run: |
           bun dist/cli.js --help
           bun run rescore
+          bun dist/cli.js lint-rules --fixture all --include-templates --strict --format json > /dev/null
+          bun dist/cli.js lint-rules --fixture all --include-templates --strict --format md > /dev/null
+          bun dist/cli.js verify-config --strict --format json > /dev/null
+          bun dist/cli.js verify-config --strict --export-archive /tmp/small-you-ci-archive.json --format json > /dev/null
+          bun dist/cli.js verify-config --verify-archive /tmp/small-you-ci-archive.json --format md > /dev/null
+          bun dist/cli.js export-coverage --fixture all --fail-on-global-blind-spots --format md > /dev/null
+          bun dist/cli.js export-coverage --fixture all --persona-by tag --format json > /dev/null
+          bun dist/cli.js rank-models test/results --format md > /dev/null
+          bun dist/cli.js rank-models test/results --format json > /dev/null
           bun dist/cli.js doctor --strict --format json --min-score 100 > /dev/null
           bun dist/cli.js doctor --strict --format md --min-score 100 > /dev/null
           bun dist/cli.js changelog-prompts fixture:default fixture:release-freeze --format md > /dev/null
@@ -80,6 +95,8 @@ jobs:
           bun dist/cli.js split-suite --fixture all --seed 42 --split holdout --format selector > /dev/null
           bun dist/cli.js record-mock test/results/combined-fixture-v2.jsonl --normalize-ms 40 --out /tmp/small-you-ci-tape.json --format md > /dev/null
           bun dist/cli.js record-mock --verify /tmp/small-you-ci-tape.json --format json > /dev/null
+          bun dist/cli.js verify-replay /tmp/small-you-ci-tape.json --repeats 3 --format md > /dev/null
+          bun dist/cli.js verify-replay /tmp/small-you-ci-tape.json --repeats 3 --format json > /dev/null
           bun dist/cli.js check-slo test/results/combined-fixture-v2.jsonl --max-error-rate 0 --format md > /dev/null
           bun dist/cli.js check-slo test/results/combined-fixture-v2.jsonl --max-error-rate 0 --format json > /dev/null
           bun dist/cli.js list-fixtures --json > /dev/null

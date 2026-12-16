@@ -31,6 +31,8 @@
     "show-fixture": "bun test/inspect.ts show-fixture",
     "lint-fixtures": "bun test/lint-fixtures.ts",
     "lint-fixtures:strict": "bun test/lint-fixtures.ts --strict",
+    "lint-rules": "bun test/lint-rules.ts",
+    "lint-rules:strict": "bun test/lint-rules.ts --fixture all --include-templates --strict",
     "lock-fixtures": "bun test/lockfile.ts",
     "lock-fixtures:verify": "bun test/lockfile.ts --verify",
     "plan-shards": "bun test/shards.ts plan-shards",
@@ -38,7 +40,10 @@
     "merge-runs": "bun test/shards.ts merge-runs",
     "pack-runs": "bun test/pack-runs.ts",
     "record-mock": "bun test/record-mock.ts",
+    "verify-replay": "bun test/verify-replay.ts",
+    "verify-config": "bun test/verify-config.ts",
     "compare": "bun test/compare.ts",
+    "rank-models": "bun test/rank-models.ts",
     "matrix": "bun test/matrix.ts",
     "matrix:smoke": "bun test/matrix.ts --variant baseline=mock/trap --variant candidate=mock/judgment --variant owner=mock/owner --fixture all --conditions bare,small-you,answered --runs 1 --seed 42 --format md",
     "history": "bun test/history.ts",
@@ -47,6 +52,7 @@
     "export": "bun test/export.ts",
     "export-sarif": "bun test/sarif.ts",
     "export-scorecard": "bun test/scorecard.ts",
+    "export-coverage": "bun test/export-coverage.ts",
     "prune-runs": "bun test/prune.ts",
     "analyze-failures": "bun test/failures.ts",
     "scrub": "bun test/scrubber.ts",
@@ -63,7 +69,7 @@
     "rescore": "bun test/run.ts --rescore test/results/combined-fixture-v2.jsonl",
     "scoreboard": "bun test/compare.ts --scoreboard test/results/combined-fixture-v2.jsonl test/results/opus-5-5-2026-10-16.jsonl --format md",
     "scoreboard:html": "bun test/compare.ts --scoreboard test/results/combined-fixture-v2.jsonl test/results/opus-5-5-2026-10-16.jsonl --format html --out /tmp/small-you-scoreboard.html",
-    "check": "bun run typecheck && bun run lint && bun run lint:sh && bun run validate && bun run doctor && bun run scrub:check && bun run lock-fixtures:verify && bun run audit-budget -- --fixture all --include-templates --fail-on-over-budget && bun run mutate-fixtures && bun run lint-fixtures:strict && bun test && bun run build"
+    "check": "bun run typecheck && bun run lint && bun run lint:sh && bun run validate && bun run doctor && bun run scrub:check && bun run lock-fixtures:verify && bun run audit-budget -- --fixture all --include-templates --fail-on-over-budget && bun run mutate-fixtures && bun run lint-fixtures:strict && bun run lint-rules:strict && bun run verify-config -- --strict && bun test && bun run build"
   },
   "devDependencies": {
     "@types/bun": "^1.4.2",
