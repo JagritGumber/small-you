@@ -17,6 +17,7 @@ import { runMutateFixturesCli } from "./mutate.ts";
 import { runMain } from "./run.ts";
 import { runScoreCli } from "./scoring.ts";
 import { runScrubCli } from "./scrubber.ts";
+import { runMergeRunsCli, runPlanShardsCli } from "./shards.ts";
 import { runStabilityCli } from "./stability.ts";
 import { validateRepo } from "./validate.ts";
 
@@ -32,6 +33,8 @@ export const CLI_USAGE = [
   "  small-you list-fixtures [options]    List available fixtures with metadata, tags, and trap IDs",
   "  small-you show-fixture <id> [opts]   Inspect fixture traps, tickets, and expected behaviors",
   "  small-you lock-fixtures [--verify]   Generate or verify deterministic SHA-256 fixture lockfile",
+  "  small-you plan-shards [options]      Plan token-weighted CI fixture shards deterministically",
+  "  small-you merge-runs <files> [opts]  Merge shard JSON/JSONL runs into one canonical v2 report",
   "  small-you run [options]              Run or rescore single/multi-fixture experiments",
   "  small-you compare [options]          Compare saved JSONL runs or render scoreboards",
   "  small-you matrix [options]           Compare A/B prompt/system variants with per-trap deltas",
@@ -72,6 +75,10 @@ export async function runCli(argv: string[]): Promise<number> {
       return runShowFixtureCli(rest);
     case "lock-fixtures":
       return runLockFixturesCli(rest);
+    case "plan-shards":
+      return runPlanShardsCli(rest);
+    case "merge-runs":
+      return runMergeRunsCli(rest);
     case "compare":
       return runCompareCli(rest);
     case "matrix":
