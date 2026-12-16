@@ -11,6 +11,7 @@ import { runAnalyzeFailuresCli } from "./failures.ts";
 import { runGateCli } from "./gate.ts";
 import { runGraphFixturesCli } from "./graph-fixtures.ts";
 import { runHistoryCli } from "./history.ts";
+import { runImpactDiffCli } from "./impact-diff.ts";
 import { runInitCli } from "./init.ts";
 import { runListFixturesCli, runShowFixtureCli } from "./inspect.ts";
 import { runLockFixturesCli } from "./lockfile.ts";
@@ -40,6 +41,7 @@ export const CLI_USAGE = [
   "  small-you audit-persona [options]    Audit persona rules against fixture traps and assertions",
   "  small-you mutate-fixtures [options]  Run seeded benign/adversarial perturbation invariance checks",
   "  small-you diff-prompts <a> <b>       Analyze added, removed, and modified prompt guardrails",
+  "  small-you impact-diff <a> <b> [opts] Rank fixtures affected by prompt or rule changes for targeted CI",
   "  small-you list-fixtures [options]    List available fixtures with metadata, tags, and trap IDs",
   "  small-you show-fixture <id> [opts]   Inspect fixture traps, tickets, and expected behaviors",
   "  small-you lock-fixtures [--verify]   Generate or verify deterministic SHA-256 fixture lockfile",
@@ -89,6 +91,8 @@ export async function runCli(argv: string[]): Promise<number> {
       return runMutateFixturesCli(rest);
     case "diff-prompts":
       return runDiffPromptsCli(rest);
+    case "impact-diff":
+      return runImpactDiffCli(rest);
     case "list-fixtures":
       return runListFixturesCli(rest);
     case "show-fixture":
