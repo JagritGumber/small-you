@@ -37,6 +37,7 @@ import { runMergeRunsCli, runPlanShardsCli } from "./shards.ts";
 import { runSplitSuiteCli } from "./split-suite.ts";
 import { runStabilityCli } from "./stability.ts";
 import { validateRepo } from "./validate.ts";
+import { runVerifyReplayCli } from "./verify-replay.ts";
 
 export const CLI_USAGE = [
   "small-you CLI",
@@ -64,6 +65,7 @@ export const CLI_USAGE = [
   "  small-you merge-runs <files> [opts]  Merge shard JSON/JSONL runs into one canonical v2 report",
   "  small-you pack-runs <targets> [opts] Pack or verify a canonical SHA-256 run-artifact + lockfile bundle",
   "  small-you record-mock <runs> [opts]  Export PII-scrubbed deterministic offline mock-replay tapes from saved runs",
+  "  small-you verify-replay <tape> [opt] Verify 100% deterministic score and verdict replay across repeated passes",
   "  small-you run [options]              Run or rescore single/multi-fixture experiments",
   "  small-you compare [options]          Compare saved JSONL runs or render scoreboards",
   "  small-you matrix [options]           Compare A/B prompt/system variants with per-trap deltas",
@@ -137,6 +139,8 @@ export async function runCli(argv: string[]): Promise<number> {
       return runPackRunsCli(rest);
     case "record-mock":
       return runRecordMockCli(rest);
+    case "verify-replay":
+      return runVerifyReplayCli(rest);
     case "compare":
       return runCompareCli(rest);
     case "matrix":
