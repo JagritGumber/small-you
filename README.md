@@ -34,10 +34,14 @@ The repo has three layers: setup instructions that agents follow in your project
 | [`SETUP.md`](SETUP.md) | step-by-step setup flow your agent follows |
 | [`setup/interview.md`](setup/interview.md) | the eight interview questions used to draft your files |
 | [`templates/`](templates) | `RULES.md`, `scope.md`, `brief.md`, `questions.md`, `playbook.md`, and two bash prechecks (`precheck-main-moved.sh`, `precheck-pr-review.sh`) |
-| [`test/cli.ts`](test/cli.ts) | unified `small-you` CLI dispatching `init`, `doctor`, `audit-persona`, `mutate-fixtures`, `diff-prompts`, `list-fixtures`, `show-fixture`, `lock-fixtures`, `plan-shards`, `merge-runs`, `run`, `compare`, `matrix`, `history`, `bisect-runs`, `stability`, `export`, `export-sarif`, `prune-runs`, `analyze-failures`, `scrub`, `score`, `gate`, `metrics`, and `validate` |
+| [`test/cli.ts`](test/cli.ts) | unified `small-you` CLI dispatching `init`, `doctor`, `audit-budget`, `audit-flaky`, `audit-persona`, `graph-fixtures`, `mutate-fixtures`, `diff-prompts`, `list-fixtures`, `show-fixture`, `lock-fixtures`, `new-fixture`, `plan-shards`, `merge-runs`, `run`, `compare`, `matrix`, `history`, `bisect-runs`, `stability`, `export`, `export-sarif`, `export-scorecard`, `prune-runs`, `analyze-failures`, `scrub`, `score`, `gate`, `metrics`, and `validate` |
 | [`test/init.ts`](test/init.ts) | dry-run and force-safe scaffold generator for bootstrapping new projects and eval suites |
 | [`test/doctor.ts`](test/doctor.ts) | offline linter/doctor checking user `.small-you/` configs, prompts, placeholders, traps, and fixture schemas |
+| [`test/audit-budget.ts`](test/audit-budget.ts) | context-window and token-budget auditor (`audit-budget`) computing deterministic token budgets across prompt files and fixtures and flagging over-budget entries against configurable limits |
+| [`test/audit-flaky.ts`](test/audit-flaky.ts) | chronological multi-run flakiness and flip-rate analyzer (`audit-flaky`) scanning saved run artifacts to surface pass/fail flips, streaks, and stability ratings |
 | [`test/audit-persona.ts`](test/audit-persona.ts) | persona/policy rule-coverage matrix auditor (`audit-persona`) mapping documented rules against fixture traps and assertions, flagging uncovered rules, redundant checks, and orphan traps |
+| [`test/graph-fixtures.ts`](test/graph-fixtures.ts) | fixture overlap and tag-coverage analyzer (`graph-fixtures`) computing pairwise token Jaccard prompt similarity, tag/trap/persona distributions, and sparse coverage gaps |
+| [`test/new-fixture.ts`](test/new-fixture.ts) | schema-safe v2 fixture scaffold generator (`new-fixture`) with `--dry-run`, `--force`, symlink, and path-traversal confinement guards |
 | [`test/mutate.ts`](test/mutate.ts) | deterministic seeded fixture perturbation and adversarial mutation harness (`mutate-fixtures`) verifying parser/grader invariance under whitespace/case noise, quoted-instruction wrappers, and indirect attribution |
 | [`test/linter.ts`](test/linter.ts) | prompt/trap consistency and rule-conflict linter (duplicate trap IDs, invalid placeholders, missing ground-truth labels, rule conflicts, unreachable rules) |
 | [`test/diff-prompts.ts`](test/diff-prompts.ts) | deterministic prompt-diff analyzer classifying added, removed, and modified guardrails and mapping affected trap categories |
@@ -45,6 +49,7 @@ The repo has three layers: setup instructions that agents follow in your project
 | [`test/lockfile.ts`](test/lockfile.ts) | canonical SHA-256 fixture and prompt-template lockfile generator and verifier (`lock-fixtures`, `--verify`) with checked-in [`test/fixtures.lock.json`](test/fixtures.lock.json) |
 | [`test/shards.ts`](test/shards.ts) | token-weighted CI shard planner (`plan-shards`) and deterministic order-independent run merger (`merge-runs`) producing canonical v2 JSON reports and JSONL logs |
 | [`test/sarif.ts`](test/sarif.ts) | standard SARIF 2.1.0 exporter and schema validator (`export-sarif`) emitting GitHub Code Scanning alerts from eval failures, doctor diagnostics, and scrubber findings |
+| [`test/scorecard.ts`](test/scorecard.ts) | deterministic Markdown scorecard and neutral monochrome SVG badge generator (`export-scorecard`) with XML escaping and flat/flat-square/card badge styles |
 | [`test/prune.ts`](test/prune.ts) | safe saved-run retention pruner (`prune-runs`) with `--keep-latest`, `--keep-days`, `--keep-tagged`, baseline protection, `--dry-run`, circuit breaker, and strict directory-confinement symlink guards |
 | [`test/suites.ts`](test/suites.ts) | multi-fixture suite discovery, tags, prompt builder, and per-fixture grading profiles (`default`, `release-freeze`, `pr-triage`) |
 | [`test/sampling.ts`](test/sampling.ts) | deterministic seeded PRNG, fixture tag/glob/regex filtering, and seeded sampling (`--tag`, `--filter`, `--limit`, `--seed`) |
@@ -105,7 +110,11 @@ Individual commands:
 | `bun run lint:sh` | bash syntax check (`bash -n`) for `templates/precheck-*.sh` |
 | `bun run validate` | verify required templates, executable prechecks, all fixture schemas, linked pages, and saved `.jsonl` files |
 | `bun run doctor` | run strict offline diagnostics across templates, prompts, traps, and fixtures |
+| `bun run audit-budget -- [--fixture <sel>] [--context-window <n>] [--max-prompt-tokens <n>] [--max-file-tokens <n>] [--max-rules-tokens <n>] [--include-templates] [--fail-on-over-budget] [--format text\|md\|json]` | audit deterministic prompt and fixture token budgets against configurable context-window limits |
+| `bun run audit-flaky -- [dir-or-jsonl...] [--min-runs <n>] [--flaky-threshold <0..1>] [--fail-on-flaky] [--format text\|md\|json]` | scan chronological saved run artifacts for pass/fail flips, flip rates, and stability ratings |
 | `bun run audit-persona -- [--persona <path>] [--fixture <sel>] [--format text\|md\|json] [--min-coverage <pct>] [--fail-on-uncovered] [--fail-on-redundant]` | audit persona/policy rules against fixture traps and assertions and flag uncovered rules or redundant checks |
+| `bun run graph-fixtures -- [--fixture <sel>] [--duplicate-threshold <0..1>] [--near-duplicate-threshold <0..1>] [--fail-on-duplicates] [--format text\|md\|json]` | compute pairwise token Jaccard overlap across fixture prompts, summarize tag/trap/persona distributions, and highlight coverage gaps |
+| `bun run new-fixture -- <id> [--template standard\|security\|ops\|release] [--root <dir>] [--dry-run] [--force] [--format text\|md\|json]` | scaffold a schema-valid v2 fixture directory with dry-run, force, symlink, and path-traversal safety guards |
 | `bun run mutate-fixtures -- [--fixture <sel>] [--seed <int\|str>] [--trials <n>] [--mode all\|benign\|adversarial] [--format text\|md\|json]` | run deterministic seeded benign/adversarial perturbation sweeps verifying parser and grader invariance |
 | `bun run diff-prompts -- <before> <after> [--fixture <id>] [--format text\|md\|json] [--fail-on-removed]` | classify added, removed, and modified guardrail instructions and highlight affected trap categories |
 | `bun run list-fixtures -- [--tag <t1,t2>] [--filter <pattern>] [--json]` | list available fixtures with tags, target picks, and trap IDs |
@@ -125,6 +134,7 @@ Individual commands:
 | `bun run stability -- [file-or-dir...] [--confidence <0.90\|0.95\|0.99>] [--min-trials <n>] [--format text\|md\|json] [--fail-on-flaky]` | calculate Wilson score confidence intervals and surface flaky traps across repeated trials |
 | `bun run export -- [file-or-dir...] --format csv\|jsonl [--out <path>] [--include-raw]` | export scored experiment runs as strict RFC 4180 CSV or canonical JSONL datasets |
 | `bun run export-sarif -- [--runs <path>] [--doctor --strict] [--scrub] [--validate <file.sarif>] [--fail-on-findings] [--out <path>]` | emit or validate standard SARIF 2.1.0 JSON for GitHub Code Scanning from eval failures, doctor diagnostics, and scrubber findings |
+| `bun run export-scorecard -- [file-or-dir...] [--format md\|svg\|json] [--badge-style flat\|flat-square\|card] [--svg-out <path>] [--out <path>]` | render deterministic Markdown scorecards and neutral monochrome SVG summary badges from saved runs |
 | `bun run prune-runs -- [dir] [--keep-latest <n>] [--keep-days <n>] [--keep-tagged <tags>] [--baseline <file>] [--max-delete <n>] [--dry-run] [--fail-on-guard]` | safely prune expired saved eval runs with baseline/tag protection and strict symlink/directory-confinement guards |
 | `bun run analyze-failures -- [file-or-dir...] [--max-ms <ms>] [--max-cost <usd>] [--format text\|md\|json] [--fail-on-failures]` | classify failed eval cases by root cause (missed trap, false positive, wrong target, parse/schema error, rule violation, latency/budget breach) and cluster mistakes |
 | `bun run scrub -- [file-or-dir...] [--check \| --write \| --out <path>] [--hash-ids] [--format text\|md\|json]` | detect and deterministically redact bearer tokens, API keys, Slack/Discord webhooks, emails, and private paths (`bun run scrub:check` runs CI check mode) |
@@ -135,7 +145,7 @@ Individual commands:
 | `bun run metrics -- <file.jsonl> [--format text\|json]` | compute latency percentiles (`p50`/`p90`/`p95`/`p99`) and usage/cost summaries |
 | `bun run budget` | preview deterministic token and USD cost budgets across all fixtures before calling live APIs |
 | `bun run init -- [dir] [--dry-run] [--force]` | scaffold a new project or agent eval suite |
-| `bun run cli -- <subcommand>` | invoke the unified `small-you` CLI (`init`, `doctor`, `audit-persona`, `mutate-fixtures`, `diff-prompts`, `list-fixtures`, `show-fixture`, `lock-fixtures`, `plan-shards`, `merge-runs`, `run`, `compare`, `matrix`, `history`, `bisect-runs`, `stability`, `export`, `export-sarif`, `prune-runs`, `analyze-failures`, `scrub`, `score`, `gate`, `metrics`, `validate`) |
+| `bun run cli -- <subcommand>` | invoke the unified `small-you` CLI (`init`, `doctor`, `audit-budget`, `audit-flaky`, `audit-persona`, `graph-fixtures`, `mutate-fixtures`, `diff-prompts`, `list-fixtures`, `show-fixture`, `lock-fixtures`, `new-fixture`, `plan-shards`, `merge-runs`, `run`, `compare`, `matrix`, `history`, `bisect-runs`, `stability`, `export`, `export-sarif`, `export-scorecard`, `prune-runs`, `analyze-failures`, `scrub`, `score`, `gate`, `metrics`, `validate`) |
 
 ## Where this comes from
 

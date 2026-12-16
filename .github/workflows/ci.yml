@@ -55,13 +55,16 @@ jobs:
       - name: Verify parser and grader perturbation invariance
         run: bun run mutate-fixtures -- --seed 42 --trials 3
 
+      - name: Verify prompt and fixture token budgets
+        run: bun run audit-budget -- --fixture all --include-templates --fail-on-over-budget --format md
+
       - name: Run offline unit and shell integration tests
         run: bun test
 
       - name: Build runner and CLI bundles
         run: bun run build
 
-      - name: Smoke-test CLI, offline mock/replay, sampling, diff-prompts, audit-persona, mutate-fixtures, shards, sarif, prune-runs, inspector, lockfile, scrubber, failures, scoring, bisect, export, stability, matrix, gate, history, metrics, and init dry-run
+      - name: Smoke-test CLI, offline mock/replay, sampling, diff-prompts, audit-budget, audit-flaky, audit-persona, graph-fixtures, new-fixture, mutate-fixtures, shards, sarif, scorecard, prune-runs, inspector, lockfile, scrubber, failures, scoring, bisect, export, stability, matrix, gate, history, metrics, and init dry-run
         run: |
           bun dist/cli.js --help
           bun run rescore
@@ -69,6 +72,18 @@ jobs:
           bun dist/cli.js show-fixture release-freeze --json > /dev/null
           bun dist/cli.js lock-fixtures --verify --format json > /dev/null
           bun dist/cli.js scrub --check --format json > /dev/null
+          bun dist/cli.js audit-budget --fixture all --include-templates --fail-on-over-budget --format json > /dev/null
+          bun dist/cli.js graph-fixtures --fixture all --format json > /dev/null
+          bun dist/cli.js graph-fixtures --fixture all --format md > /dev/null
+          bun dist/cli.js new-fixture ci-wave8 --root /tmp/small-you-ci-new-fixtures --dry-run --format json > /dev/null
+          rm -rf /tmp/small-you-ci-new-fixtures
+          bun dist/cli.js new-fixture ci-wave8 --root /tmp/small-you-ci-new-fixtures --template security --format json > /dev/null
+          bun dist/cli.js doctor /tmp/small-you-ci-new-fixtures/ci-wave8 --strict
+          rm -rf /tmp/small-you-ci-new-fixtures
+          bun dist/cli.js audit-flaky test/results --format json > /dev/null
+          bun dist/cli.js audit-flaky test/results --format md > /dev/null
+          bun dist/cli.js export-scorecard test/results/combined-fixture-v2.jsonl --format md --out /tmp/small-you-ci-scorecard.md --svg-out /tmp/small-you-ci-scorecard.svg
+          bun dist/cli.js export-scorecard test/results/combined-fixture-v2.jsonl --format svg --badge-style card --out /tmp/small-you-ci-scorecard-card.svg
           bun dist/cli.js audit-persona --fixture all --format json > /dev/null
           bun dist/cli.js audit-persona --fixture pr-triage --min-coverage 50 --fail-on-redundant --format md > /dev/null
           bun dist/cli.js mutate-fixtures --fixture all --seed 42 --trials 3 --format md > /dev/null
