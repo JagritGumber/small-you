@@ -21,6 +21,7 @@ import { runMatrixCli } from "./matrix.ts";
 import { runMetricsCli } from "./metrics.ts";
 import { runMutateFixturesCli } from "./mutate.ts";
 import { runNewFixtureCli } from "./new-fixture.ts";
+import { runPackRunsCli } from "./pack-runs.ts";
 import { runPruneRunsCli } from "./prune.ts";
 import { runMain } from "./run.ts";
 import { runExportSarifCli } from "./sarif.ts";
@@ -52,6 +53,7 @@ export const CLI_USAGE = [
   "  small-you new-fixture <id> [opts]    Scaffold a schema-valid v2 fixture with safety guards",
   "  small-you plan-shards [options]      Plan token-weighted CI fixture shards deterministically",
   "  small-you merge-runs <files> [opts]  Merge shard JSON/JSONL runs into one canonical v2 report",
+  "  small-you pack-runs <targets> [opts] Pack or verify a canonical SHA-256 run-artifact + lockfile bundle",
   "  small-you run [options]              Run or rescore single/multi-fixture experiments",
   "  small-you compare [options]          Compare saved JSONL runs or render scoreboards",
   "  small-you matrix [options]           Compare A/B prompt/system variants with per-trap deltas",
@@ -113,6 +115,8 @@ export async function runCli(argv: string[]): Promise<number> {
       return runPlanShardsCli(rest);
     case "merge-runs":
       return runMergeRunsCli(rest);
+    case "pack-runs":
+      return runPackRunsCli(rest);
     case "compare":
       return runCompareCli(rest);
     case "matrix":
