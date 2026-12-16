@@ -15,6 +15,7 @@ import { runHistoryCli } from "./history.ts";
 import { runImpactDiffCli } from "./impact-diff.ts";
 import { runInitCli } from "./init.ts";
 import { runListFixturesCli, runShowFixtureCli } from "./inspect.ts";
+import { runLintFixturesCli } from "./lint-fixtures.ts";
 import { runLockFixturesCli } from "./lockfile.ts";
 import { runMatrixCli } from "./matrix.ts";
 import { runMetricsCli } from "./metrics.ts";
@@ -45,6 +46,7 @@ export const CLI_USAGE = [
   "  small-you diff-prompts <a> <b>       Analyze added, removed, and modified prompt guardrails",
   "  small-you impact-diff <a> <b> [opts] Rank fixtures affected by prompt or rule changes for targeted CI",
   "  small-you list-fixtures [options]    List available fixtures with metadata, tags, and trap IDs",
+  "  small-you lint-fixtures [options]    Validate fixture IDs, scenario fields, trap balance, and schema v2",
   "  small-you show-fixture <id> [opts]   Inspect fixture traps, tickets, and expected behaviors",
   "  small-you lock-fixtures [--verify]   Generate or verify deterministic SHA-256 fixture lockfile",
   "  small-you new-fixture <id> [opts]    Scaffold a schema-valid v2 fixture with safety guards",
@@ -99,6 +101,8 @@ export async function runCli(argv: string[]): Promise<number> {
       return runImpactDiffCli(rest);
     case "list-fixtures":
       return runListFixturesCli(rest);
+    case "lint-fixtures":
+      return runLintFixturesCli(rest);
     case "show-fixture":
       return runShowFixtureCli(rest);
     case "lock-fixtures":
