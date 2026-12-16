@@ -27,6 +27,7 @@ import { runMutateFixturesCli } from "./mutate.ts";
 import { runNewFixtureCli } from "./new-fixture.ts";
 import { runPackRunsCli } from "./pack-runs.ts";
 import { runPruneRunsCli } from "./prune.ts";
+import { runRankModelsCli } from "./rank-models.ts";
 import { runRecordMockCli } from "./record-mock.ts";
 import { runMain } from "./run.ts";
 import { runExportSarifCli } from "./sarif.ts";
@@ -68,6 +69,7 @@ export const CLI_USAGE = [
   "  small-you verify-replay <tape> [opt] Verify 100% deterministic score and verdict replay across repeated passes",
   "  small-you run [options]              Run or rescore single/multi-fixture experiments",
   "  small-you compare [options]          Compare saved JSONL runs or render scoreboards",
+  "  small-you rank-models [targets] [op] Build cross-model leaderboards and Pareto cost-vs-accuracy matrices",
   "  small-you matrix [options]           Compare A/B prompt/system variants with per-trap deltas",
   "  small-you history [targets] [opts]   Analyze chronological pass-rate and trap-regression trends",
   "  small-you bisect-runs [targets]      Pinpoint exact first run or SHA where metrics regressed",
@@ -143,6 +145,8 @@ export async function runCli(argv: string[]): Promise<number> {
       return runVerifyReplayCli(rest);
     case "compare":
       return runCompareCli(rest);
+    case "rank-models":
+      return runRankModelsCli(rest);
     case "matrix":
       return runMatrixCli(rest);
     case "history":
