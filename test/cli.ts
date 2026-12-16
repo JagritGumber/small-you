@@ -26,6 +26,7 @@ import { runMutateFixturesCli } from "./mutate.ts";
 import { runNewFixtureCli } from "./new-fixture.ts";
 import { runPackRunsCli } from "./pack-runs.ts";
 import { runPruneRunsCli } from "./prune.ts";
+import { runRecordMockCli } from "./record-mock.ts";
 import { runMain } from "./run.ts";
 import { runExportSarifCli } from "./sarif.ts";
 import { runExportScorecardCli } from "./scorecard.ts";
@@ -60,6 +61,7 @@ export const CLI_USAGE = [
   "  small-you split-suite [options]      Partition fixture suites into stratified dev/holdout manifests with leakage checks",
   "  small-you merge-runs <files> [opts]  Merge shard JSON/JSONL runs into one canonical v2 report",
   "  small-you pack-runs <targets> [opts] Pack or verify a canonical SHA-256 run-artifact + lockfile bundle",
+  "  small-you record-mock <runs> [opts]  Export PII-scrubbed deterministic offline mock-replay tapes from saved runs",
   "  small-you run [options]              Run or rescore single/multi-fixture experiments",
   "  small-you compare [options]          Compare saved JSONL runs or render scoreboards",
   "  small-you matrix [options]           Compare A/B prompt/system variants with per-trap deltas",
@@ -129,6 +131,8 @@ export async function runCli(argv: string[]): Promise<number> {
       return runMergeRunsCli(rest);
     case "pack-runs":
       return runPackRunsCli(rest);
+    case "record-mock":
+      return runRecordMockCli(rest);
     case "compare":
       return runCompareCli(rest);
     case "matrix":
