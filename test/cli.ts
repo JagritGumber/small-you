@@ -4,6 +4,7 @@ import { runAuditConfusionCli } from "./audit-confusion.ts";
 import { runAuditFlakyCli } from "./audit-flaky.ts";
 import { runAuditPersonaCli } from "./audit-persona.ts";
 import { runBisectRunsCli } from "./bisect.ts";
+import { runCheckBaselineCli } from "./check-baseline.ts";
 import { runCompareCli } from "./compare.ts";
 import { runDiffPromptsCli } from "./diff-prompts.ts";
 import { runDoctorCli } from "./doctor.ts";
@@ -68,6 +69,7 @@ export const CLI_USAGE = [
   "  small-you scrub [targets] [opts]     Detect and redact PII, tokens, webhooks, and private paths",
   "  small-you score [targets] [opts]     Apply weighted scoring profiles or validate rubric JSON",
   "  small-you gate [options]             Enforce CI regression thresholds against a baseline",
+  "  small-you check-baseline [options]   Check candidate runs against a pinned baseline JSON with per-category floors",
   "  small-you metrics [options]          Estimate token/cost budgets or summarize run latency and cost",
   "  small-you validate                   Validate this repository's templates, fixtures, and results",
   "  small-you --help                     Show this message",
@@ -143,6 +145,8 @@ export async function runCli(argv: string[]): Promise<number> {
       return runScoreCli(rest);
     case "gate":
       return runGateCli(rest);
+    case "check-baseline":
+      return runCheckBaselineCli(rest);
     case "metrics":
     case "budget":
       return runMetricsCli(rest);
