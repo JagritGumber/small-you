@@ -21,6 +21,7 @@ import { runNewFixtureCli } from "./new-fixture.ts";
 import { runPruneRunsCli } from "./prune.ts";
 import { runMain } from "./run.ts";
 import { runExportSarifCli } from "./sarif.ts";
+import { runExportScorecardCli } from "./scorecard.ts";
 import { runScoreCli } from "./scoring.ts";
 import { runScrubCli } from "./scrubber.ts";
 import { runMergeRunsCli, runPlanShardsCli } from "./shards.ts";
@@ -53,6 +54,7 @@ export const CLI_USAGE = [
   "  small-you stability [targets] [opts] Compute Wilson CIs and surface flaky traps across trials",
   "  small-you export [targets] [opts]    Export scored experiment results as RFC 4180 CSV or JSONL",
   "  small-you export-sarif [options]     Export eval failures, doctor diagnostics, and scrub findings as SARIF 2.1.0",
+  "  small-you export-scorecard [opts]    Render deterministic Markdown scorecards and monochrome SVG badges",
   "  small-you prune-runs [dir] [opts]    Prune old saved eval runs with baseline and symlink guards",
   "  small-you analyze-failures [opts]    Classify failed eval cases by root cause and cluster mistakes",
   "  small-you scrub [targets] [opts]     Detect and redact PII, tokens, webhooks, and private paths",
@@ -113,6 +115,8 @@ export async function runCli(argv: string[]): Promise<number> {
       return runExportCli(rest);
     case "export-sarif":
       return runExportSarifCli(rest);
+    case "export-scorecard":
+      return runExportScorecardCli(rest);
     case "prune-runs":
       return runPruneRunsCli(rest);
     case "analyze-failures":
