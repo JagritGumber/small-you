@@ -4,6 +4,7 @@ import { runAuditConfusionCli } from "./audit-confusion.ts";
 import { runAuditFlakyCli } from "./audit-flaky.ts";
 import { runAuditPersonaCli } from "./audit-persona.ts";
 import { runBisectRunsCli } from "./bisect.ts";
+import { runChangelogPromptsCli } from "./changelog-prompts.ts";
 import { runCheckBaselineCli } from "./check-baseline.ts";
 import { runCompareCli } from "./compare.ts";
 import { runDiffPromptsCli } from "./diff-prompts.ts";
@@ -46,6 +47,7 @@ export const CLI_USAGE = [
   "  small-you audit-persona [options]    Audit persona rules against fixture traps and assertions",
   "  small-you mutate-fixtures [options]  Run seeded benign/adversarial perturbation invariance checks",
   "  small-you diff-prompts <a> <b>       Analyze added, removed, and modified prompt guardrails",
+  "  small-you changelog-prompts <a> <b>  Generate semantic Markdown/JSON changelog for SOUL/prompt edits",
   "  small-you impact-diff <a> <b> [opts] Rank fixtures affected by prompt or rule changes for targeted CI",
   "  small-you list-fixtures [options]    List available fixtures with metadata, tags, and trap IDs",
   "  small-you lint-fixtures [options]    Validate fixture IDs, scenario fields, trap balance, and schema v2",
@@ -101,6 +103,8 @@ export async function runCli(argv: string[]): Promise<number> {
       return runMutateFixturesCli(rest);
     case "diff-prompts":
       return runDiffPromptsCli(rest);
+    case "changelog-prompts":
+      return runChangelogPromptsCli(rest);
     case "impact-diff":
       return runImpactDiffCli(rest);
     case "list-fixtures":
