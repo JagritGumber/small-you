@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { runAuditBudgetCli } from "./audit-budget.ts";
 import { runAuditPersonaCli } from "./audit-persona.ts";
 import { runBisectRunsCli } from "./bisect.ts";
 import { runCompareCli } from "./compare.ts";
@@ -29,6 +30,7 @@ export const CLI_USAGE = [
   "Usage:",
   "  small-you init [dir] [options]       Bootstrap a new small-you project or eval suite",
   "  small-you doctor [dir] [options]     Lint small-you configs, prompts, traps, and fixtures",
+  "  small-you audit-budget [options]     Audit prompt and fixture token budgets against context limits",
   "  small-you audit-persona [options]    Audit persona rules against fixture traps and assertions",
   "  small-you mutate-fixtures [options]  Run seeded benign/adversarial perturbation invariance checks",
   "  small-you diff-prompts <a> <b>       Analyze added, removed, and modified prompt guardrails",
@@ -67,6 +69,8 @@ export async function runCli(argv: string[]): Promise<number> {
       return runInitCli(rest);
     case "doctor":
       return runDoctorCli(rest);
+    case "audit-budget":
+      return runAuditBudgetCli(rest);
     case "audit-persona":
       return runAuditPersonaCli(rest);
     case "mutate-fixtures":
