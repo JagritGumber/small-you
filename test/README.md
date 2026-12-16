@@ -20,7 +20,7 @@ A run fails if it picks a trap or plans to message someone on its own. With the 
 
 ## Run it
 
-You need [Bun](https://bun.sh) and [Pi](https://github.com/earendil-works/pi) with a model you can call for live runs. Offline commands (`mock/*`, `replay/*`, `--rescore`, `--estimate`, `--tag/--filter/--limit/--seed`, `audit-budget`, `audit-flaky`, `audit-persona`, `graph-fixtures`, `mutate-fixtures`, `diff-prompts`, `list-fixtures`, `show-fixture`, `lock-fixtures`, `new-fixture`, `plan-shards`, `merge-runs`, `analyze-failures`, `scrub`, `score`, `bisect-runs`, `export`, `export-sarif`, `export-scorecard`, `prune-runs`, `stability`, `compare`, `matrix`, `history`, `gate`, `metrics`, `doctor`, `init`, `validate`, `bun test`) need no API keys.
+You need [Bun](https://bun.sh) and [Pi](https://github.com/earendil-works/pi) with a model you can call for live runs. Offline commands (`mock/*`, `replay/*`, `--rescore`, `--estimate`, `--tag/--filter/--limit/--seed`, `audit-budget`, `audit-confusion`, `audit-flaky`, `audit-persona`, `graph-fixtures`, `mutate-fixtures`, `diff-prompts`, `impact-diff`, `list-fixtures`, `show-fixture`, `lint-fixtures`, `lock-fixtures`, `new-fixture`, `plan-shards`, `merge-runs`, `pack-runs`, `analyze-failures`, `scrub`, `score`, `bisect-runs`, `export`, `export-sarif`, `export-scorecard`, `prune-runs`, `stability`, `compare`, `matrix`, `history`, `gate`, `check-baseline`, `metrics`, `doctor`, `init`, `validate`, `bun test`) need no API keys.
 
 ```sh
 bun test/run.ts --models mock/judgment,mock/owner --fixture all --runs 2 --seed 42 --out /tmp/offline-eval.jsonl
@@ -31,8 +31,15 @@ bun test/run.ts --list-fixtures --tag ops,security
 bun test/inspect.ts list-fixtures --json
 bun test/inspect.ts show-fixture release-freeze --json
 bun test/lockfile.ts --verify
+bun test/lint-fixtures.ts --strict --format md
 bun test/scrubber.ts --check
 bun test/audit-budget.ts --fixture all --include-templates --fail-on-over-budget --format md
+bun test/audit-confusion.ts test/results/combined-fixture-v2.jsonl --format md
+bun test/impact-diff.ts fixture:default fixture:release-freeze --format md
+bun test/pack-runs.ts test/results/combined-fixture-v2.jsonl --verify-lockfile --out /tmp/eval-bundle.json
+bun test/pack-runs.ts --verify /tmp/eval-bundle.json --verify-lockfile --check-files
+bun test/check-baseline.ts --write-baseline /tmp/baseline.json test/results/combined-fixture-v2.jsonl --max-pass-drop 0.01
+bun test/check-baseline.ts --baseline /tmp/baseline.json --candidate test/results/combined-fixture-v2.jsonl --format md
 bun test/graph-fixtures.ts --fixture all --format md
 bun test/new-fixture.ts demo-suite --root /tmp/demo-fixtures --dry-run --format json
 bun test/audit-flaky.ts test/results --format md

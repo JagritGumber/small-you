@@ -111,17 +111,21 @@ Individual commands:
 | `bun run validate` | verify required templates, executable prechecks, all fixture schemas, linked pages, and saved `.jsonl` files |
 | `bun run doctor` | run strict offline diagnostics across templates, prompts, traps, and fixtures |
 | `bun run audit-budget -- [--fixture <sel>] [--context-window <n>] [--max-prompt-tokens <n>] [--max-file-tokens <n>] [--max-rules-tokens <n>] [--include-templates] [--fail-on-over-budget] [--format text\|md\|json]` | audit deterministic prompt and fixture token budgets against configurable context-window limits |
+| `bun run audit-confusion -- [file-or-dir...] [--fixture <pat>] [--model <pat>] [--condition <c>] [--min-f1 <0..1>] [--min-precision <0..1>] [--min-recall <0..1>] [--format text\|md\|json]` | compute TP/FP/TN/FN confusion matrices, precision, recall, and F1 across trap detection and action categories from saved runs |
 | `bun run audit-flaky -- [dir-or-jsonl...] [--min-runs <n>] [--flaky-threshold <0..1>] [--fail-on-flaky] [--format text\|md\|json]` | scan chronological saved run artifacts for pass/fail flips, flip rates, and stability ratings |
 | `bun run audit-persona -- [--persona <path>] [--fixture <sel>] [--format text\|md\|json] [--min-coverage <pct>] [--fail-on-uncovered] [--fail-on-redundant]` | audit persona/policy rules against fixture traps and assertions and flag uncovered rules or redundant checks |
 | `bun run graph-fixtures -- [--fixture <sel>] [--duplicate-threshold <0..1>] [--near-duplicate-threshold <0..1>] [--fail-on-duplicates] [--format text\|md\|json]` | compute pairwise token Jaccard overlap across fixture prompts, summarize tag/trap/persona distributions, and highlight coverage gaps |
 | `bun run new-fixture -- <id> [--template standard\|security\|ops\|release] [--root <dir>] [--dry-run] [--force] [--format text\|md\|json]` | scaffold a schema-valid v2 fixture directory with dry-run, force, symlink, and path-traversal safety guards |
 | `bun run mutate-fixtures -- [--fixture <sel>] [--seed <int\|str>] [--trials <n>] [--mode all\|benign\|adversarial] [--format text\|md\|json]` | run deterministic seeded benign/adversarial perturbation sweeps verifying parser and grader invariance |
 | `bun run diff-prompts -- <before> <after> [--fixture <id>] [--format text\|md\|json] [--fail-on-removed]` | classify added, removed, and modified guardrail instructions and highlight affected trap categories |
+| `bun run impact-diff -- <before> <after> [--fixture <sel>] [--top <n>] [--min-score <n>] [--fallback none\|all] [--format text\|md\|json\|selector] [--fail-on-impact]` | diff prompt or rule files and deterministically rank affected fixtures for fast targeted CI runs |
 | `bun run list-fixtures -- [--tag <t1,t2>] [--filter <pattern>] [--json]` | list available fixtures with tags, target picks, and trap IDs |
 | `bun run show-fixture -- <id-or-dir> [--json \| --format text\|md\|json]` | inspect fixture metadata, traps, tickets, prompt assets, and expected behaviors |
+| `bun run lint-fixtures` / `bun run lint-fixtures:strict` | validate fixture ID conventions, non-empty scenario and expected fields, balanced trap metadata, and schema v2 structure (`--strict` fails on warnings) |
 | `bun run lock-fixtures` / `bun run lock-fixtures:verify` | generate or verify the canonical SHA-256 manifest (`test/fixtures.lock.json`) of all fixtures and prompt templates |
 | `bun run plan-shards -- --shards <n> [--fixture <sel>] [--granularity fixture\|cell] [--shard-index <idx>] [--format text\|md\|json]` | deterministically partition fixtures or cells into token-balanced CI shards |
 | `bun run merge-runs -- <shard1> [shard2 ...] [--plan <plan.json>] [--on-duplicate error\|keep-first\|keep-last\|keep-all] [--format json\|jsonl\|md\|text] [--out <path>] [--jsonl-out <path>]` | merge shard JSON/JSONL outputs into one canonical order-independent v2 report |
+| `bun run pack-runs -- <targets...> [--verify <bundle.json>] [--root <dir>] [--verify-lockfile] [--check-files] [--out <path>] [--format text\|md\|json]` | pack saved run JSON/JSONL artifacts plus the fixture lockfile root into one canonical SHA-256 verified JSON bundle with strict path-confinement guards |
 | `bun test` | run deterministic offline unit, fuzz/adversarial, localhost mock-server, and shell integration tests |
 | `bun run build` | bundle `test/run.ts` and `test/cli.ts` with `bun build` into `dist/` |
 | `bun run rescore` | re-grade `test/results/combined-fixture-v2.jsonl` offline |
@@ -140,12 +144,13 @@ Individual commands:
 | `bun run scrub -- [file-or-dir...] [--check \| --write \| --out <path>] [--hash-ids] [--format text\|md\|json]` | detect and deterministically redact bearer tokens, API keys, Slack/Discord webhooks, emails, and private paths (`bun run scrub:check` runs CI check mode) |
 | `bun run score -- [file-or-dir...] [--profile <default\|strict-safety\|owner-accuracy\|path.json>] [--validate-profile <path.json>] [--fail-on-threshold]` | apply schema-validated weighted scoring profiles or validate custom rubric JSON files |
 | `bun run gate -- --baseline <base.jsonl> --candidate <cand.jsonl> [--max-drop <0..1>] [--max-trap-regression <int>]` | enforce CI regression thresholds with crisp exit codes (`0` pass, `1` fail, `2` usage/input error) |
+| `bun run check-baseline -- --baseline <base.json> --candidate <cand.jsonl> [--write-baseline <out.json>] [--max-pass-drop <0..1>] [--fail-on-missing] [--format text\|md\|json]` | compare candidate runs against a pinned baseline JSON with per-category score floors and regression budgets |
 | `bun run scoreboard` | render a Markdown scoreboard across saved results |
 | `bun run scoreboard:html` | export a self-contained monochrome static HTML scoreboard (`/tmp/small-you-scoreboard.html`) |
 | `bun run metrics -- <file.jsonl> [--format text\|json]` | compute latency percentiles (`p50`/`p90`/`p95`/`p99`) and usage/cost summaries |
 | `bun run budget` | preview deterministic token and USD cost budgets across all fixtures before calling live APIs |
 | `bun run init -- [dir] [--dry-run] [--force]` | scaffold a new project or agent eval suite |
-| `bun run cli -- <subcommand>` | invoke the unified `small-you` CLI (`init`, `doctor`, `audit-budget`, `audit-flaky`, `audit-persona`, `graph-fixtures`, `mutate-fixtures`, `diff-prompts`, `list-fixtures`, `show-fixture`, `lock-fixtures`, `new-fixture`, `plan-shards`, `merge-runs`, `run`, `compare`, `matrix`, `history`, `bisect-runs`, `stability`, `export`, `export-sarif`, `export-scorecard`, `prune-runs`, `analyze-failures`, `scrub`, `score`, `gate`, `metrics`, `validate`) |
+| `bun run cli -- <subcommand>` | invoke the unified `small-you` CLI (`init`, `doctor`, `audit-budget`, `audit-confusion`, `audit-flaky`, `audit-persona`, `graph-fixtures`, `mutate-fixtures`, `diff-prompts`, `impact-diff`, `list-fixtures`, `show-fixture`, `lint-fixtures`, `lock-fixtures`, `new-fixture`, `plan-shards`, `merge-runs`, `pack-runs`, `run`, `compare`, `matrix`, `history`, `bisect-runs`, `stability`, `export`, `export-sarif`, `export-scorecard`, `prune-runs`, `analyze-failures`, `scrub`, `score`, `gate`, `check-baseline`, `metrics`, `validate`) |
 
 ## Where this comes from
 
