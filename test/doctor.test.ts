@@ -1,13 +1,17 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   findUnfilledPlaceholders,
+  formatDoctorJson,
+  formatDoctorMarkdown,
   formatDoctorReport,
   isValidIsoDate,
   parseDoctorArgs,
   runDoctor,
+  runDoctorCli,
+  type DoctorReport,
 } from "./doctor.ts";
 
 const tempDirs: string[] = [];
@@ -332,7 +336,7 @@ describe("runDoctor", () => {
 });
 
 describe("parseDoctorArgs", () => {
-  test("parses help, flags, and target path", () => {
+  test("parses help, flags, --format json|md, --min-score, and target path", () => {
     expect(parseDoctorArgs(["--help"])).toEqual({ mode: "help" });
     expect(parseDoctorArgs(["./my-proj", "--mode", "project", "--strict", "--json"])).toEqual({
       mode: "run",
@@ -340,12 +344,109 @@ describe("parseDoctorArgs", () => {
       doctorMode: "project",
       strict: true,
       json: true,
+      format: "json",
+    });
+    expect(
+      parseDoctorArgs(["./my-proj", "--format", "md", "--min-score", "85", "--out", "doctor.md"]),
+    ).toEqual({
+      mode: "run",
+      target: "./my-proj",
+      doctorMode: "auto",
+      strict: false,
+      json: false,
+      format: "markdown",
+      out: "doctor.md",
+      minScore: 85,
     });
   });
 
-  test("rejects invalid modes and extra positional args", () => {
+  test("rejects invalid modes, formats, min-score, conflicts, and extra positional args", () => {
     expect(() => parseDoctorArgs(["--mode", "invalid"])).toThrow(/unknown --mode/);
+    expect(() => parseDoctorArgs(["--format", "yaml"])).toThrow(/unknown --format/);
+    expect(() => parseDoctorArgs(["--json", "--format", "md"])).toThrow(/conflicting flags/);
+    expect(() => parseDoctorArgs(["--min-score", "150"])).toThrow(/--min-score/);
     expect(() => parseDoctorArgs(["a", "b"])).toThrow(/at most one target path/);
     expect(() => parseDoctorArgs(["--bogus"])).toThrow(/Usage:/);
+  });
+});
+
+describe("doctor health score and machine-readable formats", () => {
+  test("reports 100/100 grade A and full check pass rates on a healthy repo", () => {
+    const report = runDoctor({ strict: true });
+    expect(report.schemaVersion).toBe(1);
+    expect(report.health.score).toBe(100);
+    expect(report.health.grade).toBe("A");
+    expect(report.health.checkPassRate).toBe(1);
+    expect(report.health.strictCheckPassRate).toBe(1);
+    expect(report.health.failedChecks).toBe(0);
+    expect(report.checks.length).toBeGreaterThanOrEqual(6);
+    expect(report.recommendations).toHaveLength(0);
+
+    const md = formatDoctorMarkdown(report);
+    expect(md).toContain("# small-you Doctor Report [PASS]");
+    expect(md).toContain("100/100 (Grade `A`)");
+    expect(md).toContain("## Check Categories");
+    expect(md).toContain("## Actionable Recommendations");
+    expect(md).not.toContain("\u2014");
+
+    const parsedJson = JSON.parse(formatDoctorJson(report)) as DoctorReport;
+    expect(parsedJson.health.score).toBe(100);
+    expect(parsedJson.checks.length).toBe(report.checks.length);
+  });
+
+  test("computes degraded health score, category pass rates, and prioritized recommendations on broken projects", () => {
+    const dir = makeTempDir("small-you-doc-health-");
+    createValidProject(dir);
+    writeFileSync(join(dir, ".small-you/RULES.md"), "Run for <owner> in <repo>.\n");
+    writeFileSync(join(dir, ".small-you/scope.md"), "# Scope\n\n## Clear\n- Only active\n");
+
+    const report = runDoctor({ target: dir, mode: "project", strict: false });
+    expect(report.ok).toBe(false);
+    expect(report.health.score).toBeLessThan(85);
+    expect(report.health.failedChecks).toBeGreaterThanOrEqual(1);
+    expect(report.health.warningChecks).toBeGreaterThanOrEqual(1);
+    expect(report.health.strictCheckPassRate).toBeLessThan(1);
+
+    const placeholderCheck = report.checks.find((c) => c.id === "placeholders");
+    expect(placeholderCheck?.status).toBe("fail");
+    expect(placeholderCheck?.passRate).toBe(0);
+
+    expect(report.recommendations.length).toBeGreaterThanOrEqual(2);
+    expect(report.recommendations[0]?.priority).toBe("high");
+    expect(report.recommendations[0]?.code).toBe("UNFILLED_PLACEHOLDER");
+    expect(report.recommendations[0]?.occurrences).toBe(2);
+
+    const md = formatDoctorMarkdown(report);
+    expect(md).toContain("# small-you Doctor Report [FAIL]");
+    expect(md).toContain("UNFILLED_PLACEHOLDER");
+    expect(md).not.toContain("\u2014");
+  });
+
+  test("runDoctorCli supports --format json|md, --out, and --min-score gating", () => {
+    const dir = makeTempDir("small-you-doc-cli-");
+    createValidProject(dir);
+    writeFileSync(join(dir, ".small-you/scope.md"), "# Scope\n\n## Clear to build\n- Only clear items\n");
+
+    const outJson = join(dir, "doctor.json");
+    const outMd = join(dir, "doctor.md");
+
+    // Relaxed mode passes (1 warning, score ~91) when min-score <= 90, fails when min-score 95.
+    const okCode = runDoctorCli(
+      [dir, "--mode", "project", "--format", "json", "--min-score", "80", "--out", outJson],
+      { cwd: dir },
+    );
+    expect(okCode).toBe(0);
+    const parsed = JSON.parse(readFileSync(outJson, "utf8")) as DoctorReport;
+    expect(parsed.health.score).toBeGreaterThanOrEqual(80);
+    expect(parsed.health.score).toBeLessThan(100);
+
+    const minScoreFail = runDoctorCli(
+      [dir, "--mode", "project", "--format", "md", "--min-score", "99", "--out", outMd],
+      { cwd: dir },
+    );
+    expect(minScoreFail).toBe(1);
+    const md = readFileSync(outMd, "utf8");
+    expect(md).toContain("## Actionable Recommendations");
+    expect(md).toContain("SCOPE_MISSING_CUT_SECTION");
   });
 });

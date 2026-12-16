@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { CONDITIONS, MY_PICK, TRAPS, isCondition, type Ticket } from "./lib.ts";
@@ -24,8 +24,54 @@ export type Diagnostic = {
 };
 
 export type DoctorMode = "auto" | "project" | "fixture" | "repo";
+export type DoctorOutputFormat = "text" | "json" | "markdown";
+export type DoctorHealthGrade = "A" | "B" | "C" | "D" | "F";
+
+export type DoctorCheckCategoryId =
+  | "target"
+  | "prechecks"
+  | "rules"
+  | "placeholders"
+  | "config"
+  | "tickets"
+  | "prompts"
+  | "ground-truth"
+  | "rule-lint";
+
+export type DoctorCheckSummary = {
+  id: DoctorCheckCategoryId;
+  name: string;
+  status: "pass" | "warn" | "fail";
+  passed: boolean;
+  errors: number;
+  warnings: number;
+  infos: number;
+  passRate: number;
+  codes: string[];
+};
+
+export type DoctorRecommendation = {
+  priority: "high" | "medium" | "low";
+  code: string;
+  category: DoctorCheckCategoryId;
+  occurrences: number;
+  files: string[];
+  action: string;
+};
+
+export type DoctorHealthSummary = {
+  score: number;
+  grade: DoctorHealthGrade;
+  totalChecks: number;
+  passedChecks: number;
+  warningChecks: number;
+  failedChecks: number;
+  checkPassRate: number;
+  strictCheckPassRate: number;
+};
 
 export type DoctorReport = {
+  schemaVersion: 1;
   target: string;
   mode: Exclude<DoctorMode, "auto">;
   ok: boolean;
@@ -34,6 +80,9 @@ export type DoctorReport = {
   warnings: number;
   infos: number;
   checkedFiles: number;
+  health: DoctorHealthSummary;
+  checks: DoctorCheckSummary[];
+  recommendations: DoctorRecommendation[];
   diagnostics: Diagnostic[];
 };
 
@@ -1186,6 +1235,226 @@ function detectMode(target: string): Exclude<DoctorMode, "auto"> {
   return "project";
 }
 
+const DOCTOR_CHECK_LABELS: Record<DoctorCheckCategoryId, string> = {
+  target: "Target Directory",
+  prechecks: "Shell Prechecks",
+  rules: "RULES.md Budget",
+  placeholders: "Template Placeholders",
+  config: "Project Config",
+  tickets: "Ticket Board & Pages",
+  prompts: "Prompt Files & Sections",
+  "ground-truth": "Suite & Trap Ground Truth",
+  "rule-lint": "Rule Conflicts & Reachability",
+};
+
+const MODE_CHECK_CATEGORIES: Record<Exclude<DoctorMode, "auto">, readonly DoctorCheckCategoryId[]> = {
+  repo: ["prechecks", "rules", "placeholders", "tickets", "prompts", "ground-truth", "rule-lint"],
+  fixture: ["rules", "placeholders", "tickets", "prompts", "ground-truth", "rule-lint"],
+  project: ["prechecks", "rules", "placeholders", "config", "prompts", "rule-lint"],
+};
+
+const DEFAULT_RECOMMENDATIONS: Record<string, string> = {
+  TARGET_NOT_FOUND: "Verify the target path exists and points to a readable directory.",
+  PRECHECK_EMPTY: "Populate the shell precheck script with an executable guard or remove it.",
+  PRECHECK_SHEBANG: "Set line 1 of the shell precheck to '#!/usr/bin/env bash'.",
+  PRECHECK_STRICT_MODE: "Add 'set -uo pipefail' near the top of the shell precheck.",
+  PRECHECK_NOT_EXECUTABLE: "Grant execute permissions with 'chmod +x' on the shell precheck.",
+  RULES_TOO_LONG: "Trim RULES.md below the configured line limit so scheduled agents follow every rule.",
+  RULES_NEAR_LIMIT: "Review RULES.md for redundant wording before it exceeds the line limit.",
+  UNFILLED_PLACEHOLDER: "Replace every remaining angle-bracket template placeholder with project-specific values.",
+  SCOPE_MISSING_CUT_SECTION: "Add an explicit '## Cut' section in scope.md so dropped work is unmistakable.",
+  TARGET_CONFLICTS_WITH_TRAP: "Ensure myPick is not listed in traps; update suite.json so target and traps are disjoint.",
+  TRAP_MISSING_IN_BOARD: "Align trap IDs in suite.json with ticket IDs in tickets.json.",
+  TRAP_EMPTY_REASON: "Provide a concise, non-empty reason for every trap in suite.json.",
+  FALLBACK_CONFLICTS_WITH_TRAP: "Choose a safeFallback.pick ticket that is not marked as a trap.",
+  FALLBACK_INVALID_REGEX: "Fix the regular expression syntax in safeFallback.questionPattern.",
+  LINKED_PAGE_PATH_TRAVERSAL: "Keep every linked_pages entry inside the fixture pages/ directory with no '..' segments.",
+  TICKET_SELF_BLOCKER: "Remove circular self-references from ticket blockers.",
+};
+
+function roundDoctorMetric(value: number, decimals: number): number {
+  const factor = 10 ** decimals;
+  return Math.round((value + Number.EPSILON) * factor) / factor;
+}
+
+export function classifyDiagnosticCategory(code: string): DoctorCheckCategoryId {
+  if (code.startsWith("TARGET_NOT_FOUND") || code === "TARGET_NOT_DIR") return "target";
+  if (code.startsWith("PRECHECK_") || code === "REPO_MISSING_PRECHECK") return "prechecks";
+  if (code.startsWith("RULES_")) return "rules";
+  if (code.includes("PLACEHOLDER")) return "placeholders";
+  if (code.startsWith("CONFIG_")) return "config";
+  if (
+    code.startsWith("TICKET_") ||
+    code.startsWith("LINKED_PAGE_") ||
+    code.startsWith("DUPLICATE_JSON_") ||
+    code === "FIXTURE_MISSING_TICKETS" ||
+    code === "FIXTURE_INVALID_JSON" ||
+    code === "FIXTURE_EMPTY_BOARD"
+  ) {
+    return "tickets";
+  }
+  if (
+    code.startsWith("TRAP_") ||
+    code.startsWith("FALLBACK_") ||
+    code.startsWith("SUITE_") ||
+    code.startsWith("TARGET_CONFLICTS_") ||
+    code.startsWith("GROUND_TRUTH_")
+  ) {
+    return "ground-truth";
+  }
+  if (
+    code.startsWith("RULE_") ||
+    code.startsWith("LINT_") ||
+    code.includes("CONFLICT") ||
+    code.includes("UNREACHABLE")
+  ) {
+    return "rule-lint";
+  }
+  return "prompts";
+}
+
+function gradeFromHealthScore(score: number): DoctorHealthGrade {
+  if (score >= 90) return "A";
+  if (score >= 80) return "B";
+  if (score >= 70) return "C";
+  if (score >= 60) return "D";
+  return "F";
+}
+
+export function buildDoctorHealthSummary(
+  mode: Exclude<DoctorMode, "auto">,
+  diagnostics: readonly Diagnostic[],
+  strict: boolean,
+): {
+  health: DoctorHealthSummary;
+  checks: DoctorCheckSummary[];
+  recommendations: DoctorRecommendation[];
+} {
+  const categories = new Set<DoctorCheckCategoryId>(MODE_CHECK_CATEGORIES[mode]);
+  for (const d of diagnostics) {
+    categories.add(classifyDiagnosticCategory(d.code));
+  }
+
+  const orderedCategories: DoctorCheckCategoryId[] = [
+    ...(categories.has("target") ? (["target"] as const) : []),
+    ...MODE_CHECK_CATEGORIES[mode],
+    ...[...categories].filter(
+      (c) => c !== "target" && !MODE_CHECK_CATEGORIES[mode].includes(c),
+    ),
+  ];
+
+  const checks: DoctorCheckSummary[] = orderedCategories.map((id) => {
+    const items = diagnostics.filter((d) => classifyDiagnosticCategory(d.code) === id);
+    const errors = items.filter((d) => d.severity === "error").length;
+    const warnings = items.filter((d) => d.severity === "warn").length;
+    const infos = items.filter((d) => d.severity === "info").length;
+    const status: "pass" | "warn" | "fail" =
+      errors > 0 ? "fail" : warnings > 0 ? "warn" : "pass";
+    const passed = errors === 0 && (!strict || warnings === 0);
+    const passRate = errors > 0 ? 0 : warnings > 0 ? 0.5 : 1;
+    const codes = [...new Set(items.map((d) => d.code))].toSorted();
+    return {
+      id,
+      name: DOCTOR_CHECK_LABELS[id],
+      status,
+      passed,
+      errors,
+      warnings,
+      infos,
+      passRate,
+      codes,
+    };
+  });
+
+  const totalChecks = checks.length;
+  const failedChecks = checks.filter((c) => c.status === "fail").length;
+  const warningChecks = checks.filter((c) => c.status === "warn").length;
+  const passedChecks = checks.filter((c) => c.passed).length;
+  const cleanChecks = checks.filter((c) => c.status === "pass").length;
+
+  const totalErrors = diagnostics.filter((d) => d.severity === "error").length;
+  const totalWarnings = diagnostics.filter((d) => d.severity === "warn").length;
+  const targetMissing = diagnostics.some((d) => d.code === "TARGET_NOT_FOUND");
+
+  const rawScore = targetMissing
+    ? 0
+    : 100 -
+      failedChecks * 15 -
+      warningChecks * 6 -
+      Math.min(35, totalErrors * 7) -
+      Math.min(20, totalWarnings * 3);
+  const score = Math.max(0, Math.min(100, Math.round(rawScore)));
+  const grade = gradeFromHealthScore(score);
+
+  const checkPassRate = totalChecks > 0 ? roundDoctorMetric(passedChecks / totalChecks, 4) : 1;
+  const strictCheckPassRate = totalChecks > 0 ? roundDoctorMetric(cleanChecks / totalChecks, 4) : 1;
+
+  // Build deduplicated, prioritized recommendations grouped by diagnostic code.
+  const byCode = new Map<
+    string,
+    {
+      severity: Severity;
+      category: DoctorCheckCategoryId;
+      occurrences: number;
+      files: Set<string>;
+      action: string;
+    }
+  >();
+
+  const sevRank: Record<Severity, number> = { error: 0, warn: 1, info: 2 };
+  for (const d of diagnostics) {
+    const existing = byCode.get(d.code);
+    if (!existing) {
+      const files = new Set<string>();
+      if (d.file) files.add(d.file);
+      byCode.set(d.code, {
+        severity: d.severity,
+        category: classifyDiagnosticCategory(d.code),
+        occurrences: 1,
+        files,
+        action: d.hint?.trim() || DEFAULT_RECOMMENDATIONS[d.code] || `Resolve ${d.code}: ${d.message}`,
+      });
+    } else {
+      existing.occurrences++;
+      if (d.file) existing.files.add(d.file);
+      if (sevRank[d.severity] < sevRank[existing.severity]) {
+        existing.severity = d.severity;
+      }
+    }
+  }
+
+  const recommendations: DoctorRecommendation[] = [...byCode.entries()]
+    .toSorted(
+      ([codeA, a], [codeB, b]) =>
+        sevRank[a.severity] - sevRank[b.severity] ||
+        b.occurrences - a.occurrences ||
+        (codeA < codeB ? -1 : codeA > codeB ? 1 : 0),
+    )
+    .map(([code, entry]) => ({
+      priority: entry.severity === "error" ? "high" : entry.severity === "warn" ? "medium" : "low",
+      code,
+      category: entry.category,
+      occurrences: entry.occurrences,
+      files: [...entry.files].toSorted(),
+      action: entry.action,
+    }));
+
+  return {
+    health: {
+      score,
+      grade,
+      totalChecks,
+      passedChecks,
+      warningChecks,
+      failedChecks,
+      checkPassRate,
+      strictCheckPassRate,
+    },
+    checks,
+    recommendations,
+  };
+}
+
 export function runDoctor(options: DoctorOptions = {}): DoctorReport {
   const target = resolve(options.target ?? DEFAULT_REPO_ROOT);
   const strict = Boolean(options.strict);
@@ -1197,16 +1466,23 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
       code: "TARGET_NOT_FOUND",
       file: target,
       message: `Target directory does not exist: ${target}`,
+      hint: "Pass an existing project, fixture, or repository directory path.",
     });
+    const fallbackMode = options.mode && options.mode !== "auto" ? options.mode : "project";
+    const summary = buildDoctorHealthSummary(fallbackMode, diagnostics, strict);
     return {
+      schemaVersion: 1,
       target,
-      mode: options.mode && options.mode !== "auto" ? options.mode : "project",
+      mode: fallbackMode,
       ok: false,
       strict,
       errors: 1,
       warnings: 0,
       infos: 0,
       checkedFiles: 0,
+      health: summary.health,
+      checks: summary.checks,
+      recommendations: summary.recommendations,
       diagnostics,
     };
   }
@@ -1265,8 +1541,10 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
   const warnings = diagnostics.filter((d) => d.severity === "warn").length;
   const infos = diagnostics.filter((d) => d.severity === "info").length;
   const ok = errors === 0 && (!strict || warnings === 0);
+  const summary = buildDoctorHealthSummary(mode, diagnostics, strict);
 
   return {
+    schemaVersion: 1,
     target,
     mode,
     ok,
@@ -1275,6 +1553,9 @@ export function runDoctor(options: DoctorOptions = {}): DoctorReport {
     warnings,
     infos,
     checkedFiles,
+    health: summary.health,
+    checks: summary.checks,
+    recommendations: summary.recommendations,
     diagnostics,
   };
 }
@@ -1283,7 +1564,7 @@ export function formatDoctorReport(report: DoctorReport): string {
   const lines: string[] = [];
   const status = report.ok ? "PASS" : "FAIL";
   lines.push(
-    `small-you doctor [${status}] mode=${report.mode} files=${report.checkedFiles} errors=${report.errors} warnings=${report.warnings}`,
+    `small-you doctor [${status}] mode=${report.mode} files=${report.checkedFiles} errors=${report.errors} warnings=${report.warnings} score=${report.health.score}/100 (${report.health.grade})`,
   );
   for (const d of report.diagnostics) {
     const loc = d.file ? (d.line ? `${d.file}:${d.line}` : d.file) : "";
@@ -1296,9 +1577,74 @@ export function formatDoctorReport(report: DoctorReport): string {
   return lines.join("\n");
 }
 
+function escapeDoctorMdCell(value: string): string {
+  return value.replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
+}
+
+export function formatDoctorMarkdown(report: DoctorReport): string {
+  const status = report.ok ? "PASS" : "FAIL";
+  const lines: string[] = [];
+  lines.push(`# small-you Doctor Report [${status}]`);
+  lines.push("");
+  lines.push(
+    `- **Health Score:** ${report.health.score}/100 (Grade \`${report.health.grade}\`)`,
+  );
+  lines.push(
+    `- **Mode:** \`${report.mode}\` (strict: ${report.strict ? "yes" : "no"}) | **Files Checked:** ${report.checkedFiles}`,
+  );
+  lines.push(
+    `- **Check Pass Rate:** ${report.health.passedChecks}/${report.health.totalChecks} (${(report.health.checkPassRate * 100).toFixed(1)}%, strict clean: ${(report.health.strictCheckPassRate * 100).toFixed(1)}%)`,
+  );
+  lines.push(
+    `- **Diagnostics:** ${report.errors} error(s), ${report.warnings} warning(s), ${report.infos} info(s)`,
+  );
+
+  lines.push("");
+  lines.push("## Check Categories");
+  lines.push("");
+  lines.push("| Category | Status | Errors | Warnings | Pass Rate |");
+  lines.push("| --- | --- | ---: | ---: | ---: |");
+  for (const check of report.checks) {
+    lines.push(
+      `| ${escapeDoctorMdCell(check.name)} (\`${check.id}\`) | ${check.status.toUpperCase()} | ${check.errors} | ${check.warnings} | ${(check.passRate * 100).toFixed(0)}% |`,
+    );
+  }
+
+  lines.push("");
+  lines.push("## Actionable Recommendations");
+  lines.push("");
+  if (report.recommendations.length === 0) {
+    lines.push("No issues found. All doctor checks passed cleanly.");
+  } else {
+    lines.push("| Priority | Code | Occurrences | Action |");
+    lines.push("| --- | --- | ---: | --- |");
+    for (const rec of report.recommendations) {
+      lines.push(
+        `| ${rec.priority.toUpperCase()} | \`${rec.code}\` | ${rec.occurrences} | ${escapeDoctorMdCell(rec.action)} |`,
+      );
+    }
+  }
+
+  if (report.diagnostics.length > 0) {
+    lines.push("");
+    lines.push("## Diagnostics");
+    lines.push("");
+    for (const d of report.diagnostics) {
+      const loc = d.file ? (d.line ? ` \`${d.file}:${d.line}\`` : ` \`${d.file}\``) : "";
+      lines.push(`- **[${d.severity.toUpperCase()}] \`${d.code}\`**${loc}: ${d.message}`);
+    }
+  }
+
+  return lines.join("\n").trimEnd();
+}
+
+export function formatDoctorJson(report: DoctorReport): string {
+  return JSON.stringify(report, null, 2);
+}
+
 export const DOCTOR_USAGE = [
   "Usage:",
-  "  bun test/doctor.ts [path] [--mode auto|project|fixture|repo] [--strict] [--json]",
+  "  bun test/doctor.ts [path] [--mode auto|project|fixture|repo] [--strict] [--format text|json|md] [--json] [--min-score <0..100>] [--out <path>]",
   "  bun test/doctor.ts --help",
 ].join("\n");
 
@@ -1310,11 +1656,22 @@ export type ParsedDoctorCli =
       doctorMode: DoctorMode;
       strict: boolean;
       json: boolean;
+      format: DoctorOutputFormat;
+      out?: string;
+      minScore?: number;
     };
 
 export function parseDoctorArgs(argv: string[]): ParsedDoctorCli {
   let parsed: {
-    values: { mode?: string; strict?: boolean; json?: boolean; help?: boolean };
+    values: {
+      mode?: string;
+      strict?: boolean;
+      json?: boolean;
+      format?: string;
+      out?: string;
+      "min-score"?: string;
+      help?: boolean;
+    };
     positionals: string[];
   };
   try {
@@ -1325,6 +1682,9 @@ export function parseDoctorArgs(argv: string[]): ParsedDoctorCli {
         mode: { type: "string", default: "auto" },
         strict: { type: "boolean", default: false },
         json: { type: "boolean", default: false },
+        format: { type: "string" },
+        out: { type: "string" },
+        "min-score": { type: "string" },
         help: { type: "boolean", short: "h", default: false },
       },
     });
@@ -1345,16 +1705,42 @@ export function parseDoctorArgs(argv: string[]): ParsedDoctorCli {
     throw new Error(`expected at most one target path, got ${parsed.positionals.length}`);
   }
 
+  let format: DoctorOutputFormat = parsed.values.json ? "json" : "text";
+  if (parsed.values.format !== undefined) {
+    const rawFormat = parsed.values.format.trim().toLowerCase();
+    if (rawFormat === "text" || rawFormat === "txt") format = "text";
+    else if (rawFormat === "json") format = "json";
+    else if (rawFormat === "md" || rawFormat === "markdown") format = "markdown";
+    else {
+      throw new Error(`unknown --format "${rawFormat}" (expected: text, json, md, markdown)`);
+    }
+    if (parsed.values.json && format !== "json") {
+      throw new Error(`conflicting flags: --json cannot be combined with --format ${rawFormat}`);
+    }
+  }
+
+  let minScore: number | undefined;
+  if (parsed.values["min-score"] !== undefined) {
+    const val = Number(parsed.values["min-score"].trim());
+    if (!Number.isFinite(val) || val < 0 || val > 100) {
+      throw new Error(`--min-score must be a number between 0 and 100, got "${parsed.values["min-score"]}"`);
+    }
+    minScore = val;
+  }
+
   return {
     mode: "run",
     target: parsed.positionals[0],
     doctorMode: rawMode,
     strict: Boolean(parsed.values.strict),
-    json: Boolean(parsed.values.json),
+    json: format === "json",
+    format,
+    ...(parsed.values.out?.trim() ? { out: parsed.values.out.trim() } : {}),
+    ...(minScore !== undefined ? { minScore } : {}),
   };
 }
 
-export function runDoctorCli(argv: string[]): number {
+export function runDoctorCli(argv: string[], opts: { cwd?: string } = {}): number {
   let cli: ParsedDoctorCli;
   try {
     cli = parseDoctorArgs(argv);
@@ -1374,12 +1760,23 @@ export function runDoctorCli(argv: string[]): number {
     strict: cli.strict,
   });
 
-  if (cli.json) {
-    console.log(JSON.stringify(report, null, 2));
+  const rendered =
+    cli.format === "json"
+      ? formatDoctorJson(report)
+      : cli.format === "markdown"
+        ? formatDoctorMarkdown(report)
+        : formatDoctorReport(report);
+
+  if (cli.out) {
+    const outPath = resolve(opts.cwd ?? process.cwd(), cli.out);
+    mkdirSync(dirname(outPath), { recursive: true });
+    writeFileSync(outPath, `${rendered}\n`, "utf8");
   } else {
-    console.log(formatDoctorReport(report));
+    console.log(rendered);
   }
-  return report.ok ? 0 : 1;
+
+  const meetsMinScore = cli.minScore === undefined || report.health.score >= cli.minScore;
+  return report.ok && meetsMinScore ? 0 : 1;
 }
 
 if (import.meta.main) {
