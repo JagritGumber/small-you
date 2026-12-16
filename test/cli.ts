@@ -6,6 +6,7 @@ import { runAuditPersonaCli } from "./audit-persona.ts";
 import { runBisectRunsCli } from "./bisect.ts";
 import { runChangelogPromptsCli } from "./changelog-prompts.ts";
 import { runCheckBaselineCli } from "./check-baseline.ts";
+import { runCheckSloCli } from "./check-slo.ts";
 import { runCompareCli } from "./compare.ts";
 import { runDiffPromptsCli } from "./diff-prompts.ts";
 import { runDoctorCli } from "./doctor.ts";
@@ -72,6 +73,7 @@ export const CLI_USAGE = [
   "  small-you score [targets] [opts]     Apply weighted scoring profiles or validate rubric JSON",
   "  small-you gate [options]             Enforce CI regression thresholds against a baseline",
   "  small-you check-baseline [options]   Check candidate runs against a pinned baseline JSON with per-category floors",
+  "  small-you check-slo <targets> [opts] Enforce latency (p50/p95), cost, error-rate, and accuracy SLOs on saved runs",
   "  small-you metrics [options]          Estimate token/cost budgets or summarize run latency and cost",
   "  small-you validate                   Validate this repository's templates, fixtures, and results",
   "  small-you --help                     Show this message",
@@ -151,6 +153,8 @@ export async function runCli(argv: string[]): Promise<number> {
       return runGateCli(rest);
     case "check-baseline":
       return runCheckBaselineCli(rest);
+    case "check-slo":
+      return runCheckSloCli(rest);
     case "metrics":
     case "budget":
       return runMetricsCli(rest);
