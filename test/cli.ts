@@ -32,6 +32,7 @@ import { runExportScorecardCli } from "./scorecard.ts";
 import { runScoreCli } from "./scoring.ts";
 import { runScrubCli } from "./scrubber.ts";
 import { runMergeRunsCli, runPlanShardsCli } from "./shards.ts";
+import { runSplitSuiteCli } from "./split-suite.ts";
 import { runStabilityCli } from "./stability.ts";
 import { validateRepo } from "./validate.ts";
 
@@ -56,6 +57,7 @@ export const CLI_USAGE = [
   "  small-you lock-fixtures [--verify]   Generate or verify deterministic SHA-256 fixture lockfile",
   "  small-you new-fixture <id> [opts]    Scaffold a schema-valid v2 fixture with safety guards",
   "  small-you plan-shards [options]      Plan token-weighted CI fixture shards deterministically",
+  "  small-you split-suite [options]      Partition fixture suites into stratified dev/holdout manifests with leakage checks",
   "  small-you merge-runs <files> [opts]  Merge shard JSON/JSONL runs into one canonical v2 report",
   "  small-you pack-runs <targets> [opts] Pack or verify a canonical SHA-256 run-artifact + lockfile bundle",
   "  small-you run [options]              Run or rescore single/multi-fixture experiments",
@@ -121,6 +123,8 @@ export async function runCli(argv: string[]): Promise<number> {
       return runNewFixtureCli(rest);
     case "plan-shards":
       return runPlanShardsCli(rest);
+    case "split-suite":
+      return runSplitSuiteCli(rest);
     case "merge-runs":
       return runMergeRunsCli(rest);
     case "pack-runs":
