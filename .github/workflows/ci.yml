@@ -67,10 +67,21 @@ jobs:
       - name: Build runner and CLI bundles
         run: bun run build
 
-      - name: Smoke-test CLI, offline mock/replay, sampling, diff-prompts, impact-diff, audit-budget, audit-confusion, audit-flaky, audit-persona, graph-fixtures, lint-fixtures, new-fixture, mutate-fixtures, shards, pack-runs, sarif, scorecard, prune-runs, inspector, lockfile, scrubber, failures, scoring, bisect, export, stability, matrix, gate, check-baseline, history, metrics, and init dry-run
+      - name: Smoke-test CLI, offline mock/replay, sampling, diff-prompts, changelog-prompts, impact-diff, audit-budget, audit-confusion, audit-flaky, audit-persona, graph-fixtures, lint-fixtures, new-fixture, mutate-fixtures, shards, split-suite, pack-runs, record-mock, sarif, scorecard, prune-runs, inspector, lockfile, scrubber, failures, scoring, bisect, export, stability, matrix, gate, check-baseline, check-slo, doctor json/md, history, metrics, and init dry-run
         run: |
           bun dist/cli.js --help
           bun run rescore
+          bun dist/cli.js doctor --strict --format json --min-score 100 > /dev/null
+          bun dist/cli.js doctor --strict --format md --min-score 100 > /dev/null
+          bun dist/cli.js changelog-prompts fixture:default fixture:release-freeze --format md > /dev/null
+          bun dist/cli.js changelog-prompts fixture:default fixture:release-freeze --format json > /dev/null
+          bun dist/cli.js split-suite --fixture all --stratify combined --seed 42 --format json --out /tmp/small-you-ci-split.json > /dev/null
+          bun dist/cli.js split-suite --verify /tmp/small-you-ci-split.json --format md > /dev/null
+          bun dist/cli.js split-suite --fixture all --seed 42 --split holdout --format selector > /dev/null
+          bun dist/cli.js record-mock test/results/combined-fixture-v2.jsonl --normalize-ms 40 --out /tmp/small-you-ci-tape.json --format md > /dev/null
+          bun dist/cli.js record-mock --verify /tmp/small-you-ci-tape.json --format json > /dev/null
+          bun dist/cli.js check-slo test/results/combined-fixture-v2.jsonl --max-error-rate 0 --format md > /dev/null
+          bun dist/cli.js check-slo test/results/combined-fixture-v2.jsonl --max-error-rate 0 --format json > /dev/null
           bun dist/cli.js list-fixtures --json > /dev/null
           bun dist/cli.js show-fixture release-freeze --json > /dev/null
           bun dist/cli.js lint-fixtures --strict --format json > /dev/null
