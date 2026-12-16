@@ -39,6 +39,7 @@ import { runMergeRunsCli, runPlanShardsCli } from "./shards.ts";
 import { runSplitSuiteCli } from "./split-suite.ts";
 import { runStabilityCli } from "./stability.ts";
 import { validateRepo } from "./validate.ts";
+import { runVerifyConfigCli } from "./verify-config.ts";
 import { runVerifyReplayCli } from "./verify-replay.ts";
 
 export const CLI_USAGE = [
@@ -88,6 +89,7 @@ export const CLI_USAGE = [
   "  small-you check-slo <targets> [opts] Enforce latency (p50/p95), cost, error-rate, and accuracy SLOs on saved runs",
   "  small-you metrics [options]          Estimate token/cost budgets or summarize run latency and cost",
   "  small-you validate                   Validate this repository's templates, fixtures, and results",
+  "  small-you verify-config [dir] [opts] Validate JSON/env configs, pricing, boundaries, and export safe archives",
   "  small-you --help                     Show this message",
 ].join("\n");
 
@@ -145,6 +147,8 @@ export async function runCli(argv: string[]): Promise<number> {
       return runRecordMockCli(rest);
     case "verify-replay":
       return runVerifyReplayCli(rest);
+    case "verify-config":
+      return runVerifyConfigCli(rest);
     case "compare":
       return runCompareCli(rest);
     case "rank-models":
