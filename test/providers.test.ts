@@ -344,11 +344,53 @@ describe("callDecisions", () => {
     ).rejects.toThrow(/decisions timed out after 25ms/);
   });
 
-  test("parses Retry-After seconds and clamps to maxDelayMs", () => {
+  test("parses Retry-After seconds and HTTP dates deterministically and clamps to maxDelayMs", () => {
     expect(parseRetryAfterMs("2", 10_000)).toBe(2000);
     expect(parseRetryAfterMs("30", 5000)).toBe(5000);
     expect(parseRetryAfterMs("invalid", 5000)).toBeNull();
     expect(parseRetryAfterMs(null, 5000)).toBeNull();
+
+    const baseNow = Date.parse("2026-10-14T12:00:00.000Z");
+    expect(parseRetryAfterMs("Wed, 14 Oct 2026 12:00:03 GMT", 10_000, baseNow)).toBe(3000);
+    expect(parseRetryAfterMs("Wed, 14 Oct 2026 12:05:00 GMT", 5000, baseNow)).toBe(5000);
+    expect(parseRetryAfterMs("Wed, 14 Oct 2026 11:59:00 GMT", 5000, baseNow)).toBe(0);
+  });
+
+  test("retries transport errors even when message starts with provider prefix and does not catch sleepImpl failures", async () => {
+    let attempts = 0;
+    const recovered = await callGemini("gemini-4-argon", "hello", {
+      env: { GEMINI_API_KEY: "k" },
+      retry: { maxRetries: 1, baseDelayMs: 5 },
+      sleepImpl: async () => {},
+      fetchImpl: async () => {
+        attempts++;
+        if (attempts === 1) {
+          throw new Error("gemini socket reset by peer");
+        }
+        return new Response(
+          JSON.stringify({
+            candidates: [{ finishReason: "STOP", content: { parts: [{ text: '{"pick":"LUM-12"}' }] } }],
+          }),
+          { status: 200 },
+        );
+      },
+    });
+    expect(attempts).toBe(2);
+    expect(recovered.text).toBe('{"pick":"LUM-12"}');
+
+    let sleepCalls = 0;
+    await expect(
+      callGemini("gemini-4-argon", "hello", {
+        env: { GEMINI_API_KEY: "k" },
+        retry: { maxRetries: 3, baseDelayMs: 5 },
+        fetchImpl: async () => new Response("rate limited", { status: 429 }),
+        sleepImpl: async () => {
+          sleepCalls++;
+          throw new Error("sleep aborted");
+        },
+      }),
+    ).rejects.toThrow(/sleep aborted/);
+    expect(sleepCalls).toBe(1);
   });
 });
 

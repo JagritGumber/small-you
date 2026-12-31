@@ -92,7 +92,13 @@ function resolveRetryPolicy(policy: RetryPolicy | undefined): {
   return { maxRetries, baseDelayMs: rawBase, maxDelayMs: rawCap };
 }
 
-export function parseRetryAfterMs(headerValue: string | null, maxDelayMs: number): number | null {
+class NonRetryableHttpError extends Error {}
+
+export function parseRetryAfterMs(
+  headerValue: string | null,
+  maxDelayMs: number,
+  nowMs: number = Date.now(),
+): number | null {
   if (!headerValue) return null;
   const trimmed = headerValue.trim();
   if (!trimmed) return null;
@@ -106,7 +112,7 @@ export function parseRetryAfterMs(headerValue: string | null, maxDelayMs: number
 
   const parsedDate = Date.parse(trimmed);
   if (!Number.isNaN(parsedDate)) {
-    const delta = parsedDate - Date.now();
+    const delta = parsedDate - nowMs;
     return Math.min(maxDelayMs, Math.max(0, delta));
   }
 
@@ -135,6 +141,7 @@ async function fetchTextWithTimeoutAndRetry(opts: {
     const controller = new AbortController();
     let timedOut = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let retryDelayMs: number | null = null;
 
     const timeoutPromise = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
@@ -145,33 +152,33 @@ async function fetchTextWithTimeoutAndRetry(opts: {
       }, timeoutMs);
     });
 
+    const fetchTask = (async () => {
+      const res = await fetchImpl(url, { ...init, signal: controller.signal });
+      const rawBody = await res.text();
+      return { res, rawBody };
+    })();
+    // Suppress late unhandled rejections if timeoutPromise settles first and abort triggers rejection later.
+    fetchTask.catch(() => {});
+
     try {
-      const outcome = await Promise.race([
-        (async () => {
-          const res = await fetchImpl(url, { ...init, signal: controller.signal });
-          const rawBody = await res.text();
-          return { res, rawBody };
-        })(),
-        timeoutPromise,
-      ]);
+      const outcome = await Promise.race([fetchTask, timeoutPromise]);
 
       const { res, rawBody } = outcome;
       if (res.ok) {
         return rawBody;
       }
 
-      const httpErr = new Error(`${provider} ${res.status}: ${rawBody.slice(0, 400)}`);
+      const httpErr = new NonRetryableHttpError(`${provider} ${res.status}: ${rawBody.slice(0, 400)}`);
       if (!RETRYABLE_HTTP_STATUSES.has(res.status) || attempt >= maxRetries) {
         throw httpErr;
       }
 
       lastError = httpErr;
-      const retryAfterMs = parseRetryAfterMs(res.headers.get("retry-after"), maxDelayMs);
-      const delayMs = retryAfterMs ?? computeBackoffMs(attempt, baseDelayMs, maxDelayMs);
-      await sleepImpl(delayMs);
+      const retryAfterHeader = res.headers?.get?.("retry-after") ?? null;
+      const retryAfterMs = parseRetryAfterMs(retryAfterHeader, maxDelayMs);
+      retryDelayMs = retryAfterMs ?? computeBackoffMs(attempt, baseDelayMs, maxDelayMs);
     } catch (err) {
-      if (err instanceof Error && err.message.startsWith(`${provider} `) && !timedOut) {
-        // Non-retryable HTTP error or final-attempt HTTP error.
+      if (err instanceof NonRetryableHttpError) {
         throw err;
       }
 
@@ -186,10 +193,13 @@ async function fetchTextWithTimeoutAndRetry(opts: {
         throw transportErr;
       }
 
-      const delayMs = computeBackoffMs(attempt, baseDelayMs, maxDelayMs);
-      await sleepImpl(delayMs);
+      retryDelayMs = computeBackoffMs(attempt, baseDelayMs, maxDelayMs);
     } finally {
       if (timer !== undefined) clearTimeout(timer);
+    }
+
+    if (retryDelayMs !== null) {
+      await sleepImpl(retryDelayMs);
     }
   }
 
@@ -270,15 +280,16 @@ export async function callPi(model: string, prompt: string, deps: ProviderDeps =
     }, timeoutMs);
   });
 
+  const runTask = Promise.all([
+    proc.stdout ? new Response(proc.stdout).text() : Promise.resolve(""),
+    proc.stderr ? new Response(proc.stderr).text() : Promise.resolve(""),
+    proc.exited,
+  ]);
+  // Prevent late unhandled rejections if timeout kills the process after Promise.race settles.
+  runTask.catch(() => {});
+
   try {
-    const [text, err, code] = await Promise.race([
-      Promise.all([
-        proc.stdout ? new Response(proc.stdout).text() : Promise.resolve(""),
-        proc.stderr ? new Response(proc.stderr).text() : Promise.resolve(""),
-        proc.exited,
-      ]),
-      timeoutPromise,
-    ]);
+    const [text, err, code] = await Promise.race([runTask, timeoutPromise]);
     if (code !== 0) {
       throw new Error(`pi exited ${code}: ${err.trim().slice(0, 400)}`);
     }
