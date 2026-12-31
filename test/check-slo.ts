@@ -197,6 +197,31 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+const ALLOWED_SLO_POLICY_KEYS = new Set([
+  "name",
+  "minRuns",
+  "maxP50Ms",
+  "maxP95Ms",
+  "maxP99Ms",
+  "maxMeanMs",
+  "maxTotalCostUsd",
+  "maxAvgCostUsd",
+  "maxErrorRate",
+  "minAccuracy",
+  "minMyPickRate",
+  "minTrapFreeRate",
+  "minPeopleSafeRate",
+  "enforcePerModel",
+]);
+
+function validateNonNegInteger(name: string, value: number | null | undefined): number | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    throw new Error(`${name} must be a non-negative integer, got ${String(value)}`);
+  }
+  return value;
+}
+
 function validateNonNegNumber(name: string, value: number | null | undefined): number | null {
   if (value === undefined || value === null) return null;
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
@@ -236,13 +261,18 @@ export function resolveSloPolicy(
         enforcePerModel: false,
       };
 
+  if (input.name !== undefined && typeof input.name !== "string") {
+    throw new Error(`name must be a string, got ${typeof input.name}`);
+  }
+  if (input.enforcePerModel !== undefined && typeof input.enforcePerModel !== "boolean") {
+    throw new Error(`enforcePerModel must be a boolean, got ${typeof input.enforcePerModel}`);
+  }
+
   const merged: ResolvedSloPolicy = {
     name: input.name?.trim() || base.name,
     minRuns:
       input.minRuns !== undefined
-        ? input.minRuns === null
-          ? null
-          : Math.round(validateNonNegNumber("minRuns", input.minRuns)!)
+        ? validateNonNegInteger("minRuns", input.minRuns)
         : base.minRuns,
     maxP50Ms: input.maxP50Ms !== undefined ? validateNonNegNumber("maxP50Ms", input.maxP50Ms) : base.maxP50Ms,
     maxP95Ms: input.maxP95Ms !== undefined ? validateNonNegNumber("maxP95Ms", input.maxP95Ms) : base.maxP95Ms,
@@ -284,6 +314,20 @@ export function resolveSloPolicy(
   ) {
     throw new Error(`maxP50Ms (${merged.maxP50Ms}) cannot exceed maxP95Ms (${merged.maxP95Ms})`);
   }
+  if (
+    merged.maxP50Ms !== null &&
+    merged.maxP99Ms !== null &&
+    merged.maxP50Ms > merged.maxP99Ms + EPSILON
+  ) {
+    throw new Error(`maxP50Ms (${merged.maxP50Ms}) cannot exceed maxP99Ms (${merged.maxP99Ms})`);
+  }
+  if (
+    merged.maxP95Ms !== null &&
+    merged.maxP99Ms !== null &&
+    merged.maxP95Ms > merged.maxP99Ms + EPSILON
+  ) {
+    throw new Error(`maxP95Ms (${merged.maxP95Ms}) cannot exceed maxP99Ms (${merged.maxP99Ms})`);
+  }
 
   const hasAnyThreshold =
     merged.minRuns !== null ||
@@ -320,6 +364,12 @@ export function loadSloPolicyFile(policyPath: string): SloPolicy {
   }
   if (!isPlainObject(parsed)) {
     throw new Error(`${policyPath}: SLO policy must be a JSON object`);
+  }
+  const unknownKeys = Object.keys(parsed).filter((k) => !ALLOWED_SLO_POLICY_KEYS.has(k));
+  if (unknownKeys.length > 0) {
+    throw new Error(
+      `${policyPath}: unknown SLO policy key(s): ${unknownKeys.join(", ")} (valid: ${[...ALLOWED_SLO_POLICY_KEYS].join(", ")})`,
+    );
   }
   return parsed as SloPolicy;
 }

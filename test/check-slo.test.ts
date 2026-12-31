@@ -7,6 +7,7 @@ import {
   evaluateSlo,
   formatSloMarkdown,
   formatSloText,
+  loadSloPolicyFile,
   parseCheckSloArgs,
   resolveSloPolicy,
   runCheckSloCli,
@@ -136,8 +137,16 @@ describe("evaluateSlo", () => {
     expect(failedIds.has("overall:min_people_safe_rate")).toBe(true);
   });
 
-  test("supports per-model enforcement and rejects inconsistent p50 > p95 policies", () => {
+  test("supports per-model enforcement and rejects inconsistent latency percentiles, fractional minRuns, and unknown policy keys", () => {
     expect(() => resolveSloPolicy({ maxP50Ms: 500, maxP95Ms: 200 })).toThrow("cannot exceed");
+    expect(() => resolveSloPolicy({ maxP50Ms: 500, maxP99Ms: 300 })).toThrow("maxP50Ms (500) cannot exceed maxP99Ms");
+    expect(() => resolveSloPolicy({ maxP95Ms: 900, maxP99Ms: 700 })).toThrow("maxP95Ms (900) cannot exceed maxP99Ms");
+    expect(() => resolveSloPolicy({ minRuns: 2.5 })).toThrow("non-negative integer");
+
+    const dir = makeTempDir("small-you-slo-bad-policy-");
+    const typoPolicy = join(dir, "typo-policy.json");
+    writeFileSync(typoPolicy, JSON.stringify({ max_p95_ms: 500, minAcuracy: 0.9 }));
+    expect(() => loadSloPolicyFile(typoPolicy)).toThrow(/unknown SLO policy key\(s\): max_p95_ms, minAcuracy/);
 
     const runs = [
       makeRun({ model: "mock/fast", ms: 80 }),
