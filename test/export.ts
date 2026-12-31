@@ -209,23 +209,27 @@ export function formatScoredRunsCsv(
 
 // Strict RFC 4180 CSV parser for round-trip verification and dataset loading.
 export function parseCsvRfc4180(csv: string): string[][] {
-  if (!csv) return [];
+  const input = csv.startsWith("\uFEFF") ? csv.slice(1) : csv;
+  if (!input) return [];
   const rows: string[][] = [];
   let row: string[] = [];
   let field = "";
   let inQuotes = false;
+  let justClosedQuote = false;
+  let hasField = false;
   let i = 0;
 
-  while (i < csv.length) {
-    const ch = csv[i]!;
+  while (i < input.length) {
+    const ch = input[i]!;
     if (inQuotes) {
       if (ch === '"') {
-        if (csv[i + 1] === '"') {
+        if (input[i + 1] === '"') {
           field += '"';
           i += 2;
           continue;
         }
         inQuotes = false;
+        justClosedQuote = true;
         i++;
         continue;
       }
@@ -234,30 +238,67 @@ export function parseCsvRfc4180(csv: string): string[][] {
       continue;
     }
 
+    if (justClosedQuote) {
+      if (ch === ",") {
+        row.push(field);
+        field = "";
+        justClosedQuote = false;
+        hasField = true;
+        i++;
+        continue;
+      }
+      if (ch === "\r" && input[i + 1] === "\n") {
+        row.push(field);
+        rows.push(row);
+        row = [];
+        field = "";
+        justClosedQuote = false;
+        hasField = false;
+        i += 2;
+        continue;
+      }
+      if (ch === "\n" || ch === "\r") {
+        row.push(field);
+        rows.push(row);
+        row = [];
+        field = "";
+        justClosedQuote = false;
+        hasField = false;
+        i++;
+        continue;
+      }
+      throw new Error(`invalid character after closing quote in CSV field at offset ${i}`);
+    }
+
     if (ch === '"') {
       if (field.length > 0) {
         throw new Error(`invalid quote inside unquoted CSV field at offset ${i}`);
       }
       inQuotes = true;
+      hasField = true;
       i++;
     } else if (ch === ",") {
       row.push(field);
       field = "";
+      hasField = true;
       i++;
-    } else if (ch === "\r" && csv[i + 1] === "\n") {
+    } else if (ch === "\r" && input[i + 1] === "\n") {
       row.push(field);
       rows.push(row);
       row = [];
       field = "";
+      hasField = false;
       i += 2;
-    } else if (ch === "\n") {
+    } else if (ch === "\n" || ch === "\r") {
       row.push(field);
       rows.push(row);
       row = [];
       field = "";
+      hasField = false;
       i++;
     } else {
       field += ch;
+      hasField = true;
       i++;
     }
   }
@@ -266,7 +307,7 @@ export function parseCsvRfc4180(csv: string): string[][] {
     throw new Error("unterminated quoted CSV field");
   }
 
-  if (row.length > 0 || field.length > 0) {
+  if (row.length > 0 || hasField) {
     row.push(field);
     rows.push(row);
   }
@@ -363,15 +404,40 @@ export function parseExportArgs(argv: string[]): ParsedExportCli {
     condition = cleaned;
   }
 
-  const model = parsed.values.model?.trim() || undefined;
-  if (model) compileFilterMatcher(model);
+  let out: string | undefined;
+  if (parsed.values.out !== undefined) {
+    const trimmedOut = parsed.values.out.trim();
+    if (!trimmedOut) {
+      throw new Error("--out path cannot be empty");
+    }
+    out = trimmedOut;
+  }
+
+  let fixture: string | undefined;
+  if (parsed.values.fixture !== undefined) {
+    const trimmedFixture = parsed.values.fixture.trim();
+    if (!trimmedFixture) {
+      throw new Error("--fixture cannot be empty");
+    }
+    fixture = trimmedFixture;
+  }
+
+  let model: string | undefined;
+  if (parsed.values.model !== undefined) {
+    const trimmedModel = parsed.values.model.trim();
+    if (!trimmedModel) {
+      throw new Error("--model pattern cannot be empty");
+    }
+    compileFilterMatcher(trimmedModel);
+    model = trimmedModel;
+  }
 
   return {
     mode: "export",
     targets: parsed.positionals,
     format: normalizeExportFormat(parsed.values.format ?? "csv"),
-    ...(parsed.values.out?.trim() ? { out: parsed.values.out.trim() } : {}),
-    ...(parsed.values.fixture?.trim() ? { fixture: parsed.values.fixture.trim() } : {}),
+    ...(out ? { out } : {}),
+    ...(fixture ? { fixture } : {}),
     ...(model ? { model } : {}),
     ...(condition ? { condition } : {}),
     includeRaw: Boolean(parsed.values["include-raw"]),

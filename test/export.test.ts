@@ -130,9 +130,22 @@ describe("RFC 4180 CSV escaping and parsing", () => {
     expect(errRow![headerIndex.get("error")!]).toBe('HTTP 500: "bad, gateway"\nretry exhausted');
   });
 
-  test("rejects malformed CSV quotes cleanly", () => {
+  test("rejects malformed CSV quotes cleanly and handles single empty quoted fields, BOM, and CR line endings", () => {
     expect(() => parseCsvRfc4180('"unterminated')).toThrow(/unterminated/);
     expect(() => parseCsvRfc4180('abc"def,1')).toThrow(/invalid quote/);
+    expect(() => parseCsvRfc4180('"hello"world,1')).toThrow(/invalid character after closing quote/);
+
+    expect(parseCsvRfc4180('""')).toEqual([[""]]);
+    expect(parseCsvRfc4180('""\r\n')).toEqual([[""]]);
+    expect(parseCsvRfc4180("a,b,")).toEqual([["a", "b", ""]]);
+    expect(parseCsvRfc4180("\uFEFFcol1,col2\r\n1,2")).toEqual([
+      ["col1", "col2"],
+      ["1", "2"],
+    ]);
+    expect(parseCsvRfc4180("col1,col2\r1,2")).toEqual([
+      ["col1", "col2"],
+      ["1", "2"],
+    ]);
   });
 });
 
@@ -190,6 +203,9 @@ describe("export CLI and unified small-you export dispatch", () => {
 
     expect(() => parseExportArgs(["--format", "parquet"])).toThrow(/unknown --format/);
     expect(() => parseExportArgs(["--condition", "bogus"])).toThrow(/unknown --condition/);
+    expect(() => parseExportArgs(["--out", "   "])).toThrow(/--out path cannot be empty/);
+    expect(() => parseExportArgs(["--fixture", "  "])).toThrow(/--fixture cannot be empty/);
+    expect(() => parseExportArgs(["--model", ""])).toThrow(/--model pattern cannot be empty/);
   });
 
   test("writes valid RFC 4180 CSV and JSONL files via standalone and unified CLI", async () => {
