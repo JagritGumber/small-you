@@ -132,6 +132,16 @@ describe("PII and secret detection and deterministic redaction", () => {
 
     const allowed = scrubText(text, { allowlist: ["/@safe-example\\.test$/i"] });
     expect(allowed.findings.map((f) => f.category)).toEqual(["private_path"]);
+
+    // Global or sticky allowlist regexes must allow every matching occurrence deterministically.
+    const repeated = "a@safe.test b@safe.test c@safe.test d@safe.test";
+    const allowedByRegex = scrubText(repeated, { allowlist: [/@safe\.test$/gi] });
+    expect(allowedByRegex.findings).toHaveLength(0);
+    expect(allowedByRegex.changed).toBe(false);
+
+    const allowedByString = scrubText(repeated, { allowlist: ["/@safe\\.test$/gi"] });
+    expect(allowedByString.findings).toHaveLength(0);
+    expect(allowedByString.changed).toBe(false);
   });
 
   test("does not false-positive on normal prose or package scopes", () => {

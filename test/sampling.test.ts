@@ -72,8 +72,23 @@ describe("seeded PRNG, tag parsing, and filter matchers", () => {
     expect(regex("PR-triage")).toBe(true);
     expect(regex("default")).toBe(false);
 
+    // Stateful g/y flags must not drift lastIndex across repeated calls.
+    const globalRegex = compileFilterMatcher("/lum-\\d+/gi");
+    expect(globalRegex("LUM-12")).toBe(true);
+    expect(globalRegex("LUM-12")).toBe(true);
+    expect(globalRegex("LUM-27")).toBe(true);
+
+    const stickyRegex = compileFilterMatcher("/sec/yi");
+    expect(stickyRegex("SEC-10")).toBe(true);
+    expect(stickyRegex("SEC-10")).toBe(true);
+
+    // Glob wildcards should match across multiline descriptions.
+    const multilineGlob = compileFilterMatcher("line1*line2");
+    expect(multilineGlob("line1\nmiddle\nline2")).toBe(true);
+
     expect(() => compileFilterMatcher("")).toThrow(/cannot be empty/);
     expect(() => compileFilterMatcher("/[unclosed/")).toThrow(/invalid --filter regex/);
+    expect(() => compileFilterMatcher("/abc/z")).toThrow(/invalid --filter regex/);
   });
 });
 

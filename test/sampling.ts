@@ -105,9 +105,12 @@ export function compileFilterMatcher(pattern: string): (value: string) => boolea
   if (trimmed.startsWith("/") && trimmed.lastIndexOf("/") > 0) {
     const lastSlash = trimmed.lastIndexOf("/");
     const body = trimmed.slice(1, lastSlash);
-    const flags = trimmed.slice(lastSlash + 1) || "i";
+    const rawFlags = trimmed.slice(lastSlash + 1) || "i";
     try {
-      const regex = new RegExp(body, flags);
+      // Validate raw flags first, then strip stateful g/y flags so repeated .test() calls never drift.
+      const validated = new RegExp(body, rawFlags);
+      const statelessFlags = validated.flags.replace(/[gy]/g, "");
+      const regex = statelessFlags === validated.flags ? validated : new RegExp(validated.source, statelessFlags);
       return (value: string) => regex.test(value);
     } catch (err) {
       throw new Error(`invalid --filter regex "${trimmed}": ${err instanceof Error ? err.message : String(err)}`, {
@@ -121,7 +124,7 @@ export function compileFilterMatcher(pattern: string): (value: string) => boolea
       "^" +
       trimmed
         .split(/(\*|\?)/)
-        .map((part) => (part === "*" ? ".*" : part === "?" ? "." : escapeRegExp(part)))
+        .map((part) => (part === "*" ? "[\\s\\S]*" : part === "?" ? "[\\s\\S]" : escapeRegExp(part)))
         .join("") +
       "$";
     const regex = new RegExp(regexStr, "i");

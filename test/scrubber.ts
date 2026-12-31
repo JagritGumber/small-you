@@ -261,13 +261,19 @@ function offsetToLineCol(offsets: readonly number[], index: number): { line: num
 function compileAllowlist(allowlist: readonly (string | RegExp)[] | undefined): RegExp[] {
   if (!allowlist || allowlist.length === 0) return [];
   return allowlist.map((entry) => {
-    if (entry instanceof RegExp) return entry;
+    if (entry instanceof RegExp) {
+      const statelessFlags = entry.flags.replace(/[gy]/g, "");
+      return new RegExp(entry.source, statelessFlags);
+    }
     const trimmed = entry.trim();
     if (trimmed.startsWith("/") && trimmed.lastIndexOf("/") > 0) {
       const lastSlash = trimmed.lastIndexOf("/");
       const pattern = trimmed.slice(1, lastSlash);
-      const flags = trimmed.slice(lastSlash + 1);
-      return new RegExp(pattern, flags);
+      const rawFlags = trimmed.slice(lastSlash + 1);
+      // Validate raw flags first, then strip stateful g/y flags so repeated .test() calls stay stateless.
+      const validated = new RegExp(pattern, rawFlags);
+      const statelessFlags = validated.flags.replace(/[gy]/g, "");
+      return statelessFlags === validated.flags ? validated : new RegExp(validated.source, statelessFlags);
     }
     return new RegExp(trimmed.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
   });
