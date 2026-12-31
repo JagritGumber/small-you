@@ -172,6 +172,6 @@ Individual commands:
 
 ## Where this comes from
 
-My own setup: scheduled agents in [Orca](https://github.com/stablyai/orca) running [Pi](https://github.com/earendil-works/pi) on my company's repo every weekday, and the rules file, scope file and playbooks that make them useful. The write-up is on X at [@ItsRoboki](https://x.com/ItsRoboki).
+My own setup: scheduled agents in [Orca](https://github.com/stablyai/orca) running [Pi](https://github.com/earendil-works/pi) on my company's repo every weekday, and the rules file, scope file and playbooks that make them useful.
 
 MIT licensed.
