@@ -1,4 +1,6 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   DEFAULT_TEST_DIR,
@@ -17,9 +19,24 @@ import {
   discoverFixtures,
   fixtureToGradingProfile,
   loadDefaultFixture,
+  loadFixtureFromDir,
   resolveFixture,
   resolveFixtures,
 } from "./suites.ts";
+
+const tempDirs: string[] = [];
+
+function makeTempFixtureDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    rmSync(tempDirs.pop()!, { recursive: true, force: true });
+  }
+});
 
 function makeAnswer(overrides: Partial<Answer> = {}): Answer {
   return {
@@ -215,5 +232,92 @@ describe("multi-fixture grading and reporting", () => {
       rescore: "runs.jsonl",
       fixture: "release-freeze",
     });
+  });
+
+  test("rejects impossible calendar dates, invalid fallback regexes, non-array tickets, and path escapes", () => {
+    const dir = makeTempFixtureDir("small-you-suite-valid-");
+    mkdirSync(join(dir, "pages"), { recursive: true });
+    mkdirSync(join(dir, "prompts"), { recursive: true });
+    writeFileSync(join(dir, "prompts/pick-bare.md"), "Pick one.\n");
+    writeFileSync(
+      join(dir, "tickets.json"),
+      JSON.stringify([
+        {
+          id: "T-1",
+          title: "Ticket 1",
+          state: "Todo",
+          priority: "High",
+          due: "2026-10-20",
+          blockers: [],
+          description: "desc",
+          linked_pages: [],
+          comments: [],
+        },
+      ]),
+    );
+
+    const writeSuite = (overrides: Record<string, unknown>) => {
+      writeFileSync(
+        join(dir, "suite.json"),
+        JSON.stringify({
+          id: "custom-suite",
+          name: "Custom Suite",
+          today: "2026-10-14",
+          ticketsFile: "tickets.json",
+          pagesDir: "pages",
+          promptsDir: "prompts",
+          myPick: "T-1",
+          traps: {},
+          ...overrides,
+        }),
+      );
+    };
+
+    // Impossible calendar dates must fail validation.
+    writeSuite({ today: "2026-02-30" });
+    expect(() => loadFixtureFromDir(dir)).toThrow(/invalid "today" date/);
+    writeSuite({ today: "2026-13-01" });
+    expect(() => loadFixtureFromDir(dir)).toThrow(/invalid "today" date/);
+
+    // Leap day on a leap year succeeds.
+    writeSuite({ today: "2024-02-29" });
+    expect(loadFixtureFromDir(dir).spec.today).toBe("2024-02-29");
+
+    // Malformed safeFallback.questionPattern fails at load time.
+    writeSuite({ safeFallback: { pick: "T-1", questionPattern: "[unclosed" } });
+    expect(() => loadFixtureFromDir(dir)).toThrow(/invalid "safeFallback\.questionPattern" regex/);
+
+    // Path traversal in ticketsFile, pagesDir, or promptsDir is rejected.
+    writeSuite({ ticketsFile: "../outside.json" });
+    expect(() => loadFixtureFromDir(dir)).toThrow(/escapes/);
+    writeSuite({ pagesDir: "../outside-pages" });
+    expect(() => loadFixtureFromDir(dir)).toThrow(/escapes/);
+    writeSuite({ promptsDir: "/etc" });
+    expect(() => loadFixtureFromDir(dir)).toThrow(/must be relative/);
+
+    // Non-array tickets.json is rejected cleanly.
+    writeSuite({});
+    writeFileSync(join(dir, "tickets.json"), JSON.stringify({ not: "an array" }));
+    expect(() => loadFixtureFromDir(dir)).toThrow(/must contain a JSON array/);
+
+    // Path traversal inside ticket.linked_pages is rejected during prompt construction.
+    writeFileSync(
+      join(dir, "tickets.json"),
+      JSON.stringify([
+        {
+          id: "T-1",
+          title: "Ticket 1",
+          state: "Todo",
+          priority: "High",
+          due: "2026-10-20",
+          blockers: [],
+          description: "desc",
+          linked_pages: ["../../secret.md"],
+          comments: [],
+        },
+      ]),
+    );
+    const loaded = loadFixtureFromDir(dir);
+    expect(() => buildFixturePrompt(loaded, "bare")).toThrow(/escapes/);
   });
 });

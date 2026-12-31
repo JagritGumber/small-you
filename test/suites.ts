@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import {
   CONDITIONS,
   DEFAULT_GRADING_PROFILE,
@@ -38,6 +38,34 @@ export type LoadedFixture = {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isValidIsoCalendarDate(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  return (
+    dt.getUTCFullYear() === year &&
+    dt.getUTCMonth() === month - 1 &&
+    dt.getUTCDate() === day
+  );
+}
+
+function resolveConfinedPath(baseDir: string, relPath: string, label: string): string {
+  if (!relPath || relPath.includes("\0") || isAbsolute(relPath)) {
+    throw new Error(`${label}: path "${relPath}" must be relative to ${baseDir}`);
+  }
+  const resolvedBase = resolve(baseDir);
+  const resolvedTarget = resolve(resolvedBase, relPath);
+  const rel = relative(resolvedBase, resolvedTarget);
+  if (rel.startsWith("..") || isAbsolute(rel)) {
+    throw new Error(`${label}: path "${relPath}" escapes ${resolvedBase}`);
+  }
+  return resolvedTarget;
 }
 
 export function fixtureToGradingProfile(fixture: LoadedFixture): GradingProfile {
@@ -103,7 +131,7 @@ export function loadFixtureFromDir(dir: string): LoadedFixture {
     }
   }
   const today = typeof raw.today === "string" ? raw.today.trim() : "";
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(today)) {
+  if (!isValidIsoCalendarDate(today)) {
     throw new Error(`${suitePath}: invalid "today" date "${today}"`);
   }
 
@@ -142,17 +170,35 @@ export function loadFixtureFromDir(dir: string): LoadedFixture {
     ) {
       throw new Error(`${suitePath}: invalid "safeFallback"`);
     }
+    try {
+      const compiled = new RegExp(raw.safeFallback.questionPattern, "i");
+      if (!compiled.source) {
+        throw new Error("empty regex pattern");
+      }
+    } catch (err) {
+      throw new Error(
+        `${suitePath}: invalid "safeFallback.questionPattern" regex "${raw.safeFallback.questionPattern}": ${err instanceof Error ? err.message : String(err)}`,
+        { cause: err },
+      );
+    }
     safeFallback = {
       pick: raw.safeFallback.pick.trim(),
       questionPattern: raw.safeFallback.questionPattern,
     };
   }
 
-  const ticketsPath = resolve(resolvedDir, ticketsFile);
+  const ticketsPath = resolveConfinedPath(resolvedDir, ticketsFile, `${suitePath} (ticketsFile)`);
+  const pagesDir = resolveConfinedPath(resolvedDir, pagesDirRel, `${suitePath} (pagesDir)`);
+  const promptsDir = resolveConfinedPath(resolvedDir, promptsDirRel, `${suitePath} (promptsDir)`);
+
   if (!existsSync(ticketsPath)) {
     throw new Error(`${suitePath}: tickets file not found at ${ticketsPath}`);
   }
-  const tickets = JSON.parse(readFileSync(ticketsPath, "utf8")) as Ticket[];
+  const parsedTickets: unknown = JSON.parse(readFileSync(ticketsPath, "utf8"));
+  if (!Array.isArray(parsedTickets)) {
+    throw new Error(`${suitePath}: tickets file at ${ticketsPath} must contain a JSON array`);
+  }
+  const tickets = parsedTickets as Ticket[];
 
   return {
     spec: {
@@ -170,8 +216,8 @@ export function loadFixtureFromDir(dir: string): LoadedFixture {
     },
     dir: resolvedDir,
     ticketsPath,
-    pagesDir: resolve(resolvedDir, pagesDirRel),
-    promptsDir: resolve(resolvedDir, promptsDirRel),
+    pagesDir,
+    promptsDir,
     tickets,
   };
 }
@@ -287,7 +333,8 @@ export function buildFixturePrompt(fixture: LoadedFixture, condition: Condition)
   }
 
   for (const page of linkedPages) {
-    const pageContent = readFileSync(join(fixture.pagesDir, page), "utf8");
+    const pagePath = resolveConfinedPath(fixture.pagesDir, page, `fixture "${fixture.spec.id}" linked_pages`);
+    const pageContent = readFileSync(pagePath, "utf8");
     parts.push(`## Linked page: ${page}\n\n${pageContent}`);
   }
 
