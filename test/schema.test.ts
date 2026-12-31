@@ -111,6 +111,32 @@ describe("saved-run schema validation and migration", () => {
     expect(parsed.warnings.some((w) => w.code === "RECOVERED_ANSWER")).toBe(true);
   });
 
+  test("normalizes adversarial Unicode hyphens and invisible chars in saved answer.pick and skipped IDs", () => {
+    const res = normalizeRunRecord(
+      {
+        schemaVersion: 2,
+        model: "mock/owner",
+        condition: "small-you",
+        run: 1,
+        ms: 40,
+        ok: true,
+        answer: {
+          pick: "LUM\u200B\u201312",
+          skipped: [{ id: "LUM\u201023\uFEFF", reason: "cut" }],
+          questions: [],
+          next_steps: [],
+          last_message: "ok",
+        },
+        raw: "{}",
+      },
+      { line: 1, sourceLabel: "adversarial.jsonl" },
+    );
+    expect(res.migrated).toBe(true);
+    expect(res.run.answer?.pick).toBe("LUM-12");
+    expect(res.run.answer?.skipped).toEqual([{ id: "LUM-23", reason: "cut" }]);
+    expect(res.warnings.some((w) => w.code === "NORMALIZED_ANSWER")).toBe(true);
+  });
+
   test("rejects unsupported schema versions and corrupt field types cleanly", () => {
     const cases: Array<{ label: string; record: unknown; pattern: RegExp }> = [
       { label: "non-object", record: [1, 2, 3], pattern: /expected JSON object/ },

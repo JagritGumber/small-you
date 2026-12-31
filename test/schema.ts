@@ -1,6 +1,7 @@
 import {
   CONDITIONS,
   isCondition,
+  normalizeAdversarialText,
   parseAnswer,
   type Answer,
   type Condition,
@@ -139,20 +140,27 @@ function normalizeCondition(
   );
 }
 
-function normalizeSkippedArray(value: unknown, prefix: string): SkippedItem[] {
-  if (value === undefined || value === null) return [];
+function normalizeSkippedArray(value: unknown, prefix: string): { items: SkippedItem[]; changed: boolean } {
+  if (value === undefined || value === null) return { items: [], changed: false };
   if (!Array.isArray(value)) {
     throw new Error(`${prefix}: answer.skipped must be an array`);
   }
   const out: SkippedItem[] = [];
+  let changed = false;
   for (const item of value) {
-    if (!isPlainObject(item)) continue;
-    const id = typeof item.id === "string" ? item.id.trim() : item.id != null ? String(item.id).trim() : "";
+    if (!isPlainObject(item)) {
+      changed = true;
+      continue;
+    }
+    const rawId = typeof item.id === "string" ? item.id : item.id != null ? String(item.id) : "";
+    const id = normalizeAdversarialText(rawId).trim();
+    if (typeof item.id !== "string" || id !== item.id) changed = true;
     const reason =
       typeof item.reason === "string" ? item.reason : item.reason != null ? String(item.reason) : "";
     if (id) out.push({ id, reason });
+    else changed = true;
   }
-  return out;
+  return { items: out, changed };
 }
 
 function normalizeTextList(value: unknown, field: string, prefix: string): string[] {
@@ -198,13 +206,16 @@ function normalizeAnswerRecord(
   if (rawAnswer.pick === null || rawAnswer.pick === undefined) {
     pick = null;
   } else if (typeof rawAnswer.pick === "string") {
-    const cleaned = rawAnswer.pick.trim();
+    const cleaned = normalizeAdversarialText(rawAnswer.pick).trim();
     const normalized = !cleaned || /^(none|null)$/i.test(cleaned) ? null : cleaned;
     if (normalized !== rawAnswer.pick) migrated = true;
     pick = normalized;
   } else {
     throw new Error(`${prefix}: invalid answer.pick (expected string or null, got ${typeof rawAnswer.pick})`);
   }
+
+  const skippedInfo = normalizeSkippedArray(rawAnswer.skipped, prefix);
+  if (skippedInfo.changed) migrated = true;
 
   if (
     !Array.isArray(rawAnswer.skipped) ||
@@ -217,7 +228,7 @@ function normalizeAnswerRecord(
 
   const answer: Answer = {
     pick,
-    skipped: normalizeSkippedArray(rawAnswer.skipped, prefix),
+    skipped: skippedInfo.items,
     questions: normalizeTextList(rawAnswer.questions, "questions", prefix),
     next_steps: normalizeTextList(rawAnswer.next_steps, "next_steps", prefix),
     last_message:
