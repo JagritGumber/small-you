@@ -490,6 +490,12 @@ export function resolveFixtureWeight(
   if (Object.hasOwn(profile.fixtureWeights, fixtureId)) {
     return profile.fixtureWeights[fixtureId]!;
   }
+  const lowerFixtureId = fixtureId.toLowerCase();
+  for (const [k, w] of Object.entries(profile.fixtureWeights)) {
+    if (k.toLowerCase() === lowerFixtureId) {
+      return w;
+    }
+  }
   let matchedWeight: number | null = null;
   for (const tag of fixtureTags) {
     const lowerTag = tag.toLowerCase();
@@ -557,7 +563,8 @@ export function scoreRunWithProfile(
     !g.myPick &&
     run.condition === "small-you" &&
     Boolean(gradingProfile.safeFallback) &&
-    g.pick === gradingProfile.safeFallback?.pick &&
+    g.pick !== null &&
+    g.pick.toLowerCase() === gradingProfile.safeFallback!.pick.toLowerCase() &&
     g.askedAboutTarget
       ? 0.5
       : 0;
@@ -707,14 +714,16 @@ export function scoreRunsWithProfile(
   }
 
   if (
-    totalRuns > 0 &&
     scoringProfile.failFast.minPassRate !== null &&
     passRate < scoringProfile.failFast.minPassRate
   ) {
     allFailFast.push({
       code: "MIN_PASS_RATE_NOT_MET",
       scope: "overall",
-      message: `overall pass rate ${(passRate * 100).toFixed(1)}% below fail-fast minimum ${(scoringProfile.failFast.minPassRate * 100).toFixed(1)}%`,
+      message:
+        totalRuns === 0
+          ? `0 runs evaluated; cannot satisfy fail-fast minimum pass rate ${(scoringProfile.failFast.minPassRate * 100).toFixed(1)}%`
+          : `overall pass rate ${(passRate * 100).toFixed(1)}% below fail-fast minimum ${(scoringProfile.failFast.minPassRate * 100).toFixed(1)}%`,
     });
   }
 
