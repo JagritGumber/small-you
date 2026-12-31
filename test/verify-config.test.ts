@@ -9,6 +9,7 @@ import {
   formatVerifyConfigMarkdown,
   formatVerifyConfigText,
   runVerifyConfigCli,
+  validateDirectoryBoundary,
   validateEnvConfigShape,
   validatePricingTable,
   verifyEvalWorkspaceArchive,
@@ -120,6 +121,31 @@ describe("verify-config validator and safe workspace archive exporter", () => {
     expect(codes.has("BOUNDARY_PATH_TRAVERSAL")).toBe(true);
     expect(codes.has("BOUNDARY_ABSOLUTE_PATH")).toBe(true);
     expect(codes.has("BOUNDARY_SYMLINK_ESCAPE")).toBe(true);
+  });
+
+  test("rejects broken external symlinks, non-existent paths under external symlink dirs, and null bytes", () => {
+    const dir = makeTempDir();
+    const outsideDir = makeTempDir("small-you-outside-");
+    symlinkSync(outsideDir, join(dir, "escape-dir"));
+    symlinkSync(join(outsideDir, "nonexistent-secret.json"), join(dir, "broken-escape"));
+
+    // Non-existent nested path beneath an existing external symlink directory must be rejected.
+    const nestedDiagnostics: ConfigDiagnostic[] = [];
+    const nestedRes = validateDirectoryBoundary(dir, "escape-dir/future/out.json", "archiveDir", nestedDiagnostics);
+    expect(nestedRes.ok).toBe(false);
+    expect(nestedDiagnostics.some((d) => d.code === "BOUNDARY_SYMLINK_ESCAPE")).toBe(true);
+
+    // Broken symlink pointing outside workspace must be rejected.
+    const brokenDiagnostics: ConfigDiagnostic[] = [];
+    const brokenRes = validateDirectoryBoundary(dir, "broken-escape", "fixtures[0]", brokenDiagnostics);
+    expect(brokenRes.ok).toBe(false);
+    expect(brokenDiagnostics.some((d) => d.code === "BOUNDARY_SYMLINK_ESCAPE")).toBe(true);
+
+    // Null bytes in paths must be rejected.
+    const nullDiagnostics: ConfigDiagnostic[] = [];
+    const nullRes = validateDirectoryBoundary(dir, "fixtures/a\0b", "fixtures[1]", nullDiagnostics);
+    expect(nullRes.ok).toBe(false);
+    expect(nullDiagnostics.some((d) => d.code === "BOUNDARY_NULL_BYTE")).toBe(true);
   });
 
   test("validates model pricing tables with actionable errors and warnings", () => {

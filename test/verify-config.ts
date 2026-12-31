@@ -6,6 +6,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   statSync,
   writeFileSync,
@@ -250,6 +251,18 @@ export function validateDirectoryBoundary(
     return { ok: false, resolvedPath: rootReal };
   }
 
+  if (cleaned.includes("\0")) {
+    diagnostics.push({
+      severity: "error",
+      category: "boundary",
+      code: "BOUNDARY_NULL_BYTE",
+      path: label,
+      message: `${label} contains a null byte.`,
+      remediation: "Remove invalid control characters from configured paths.",
+    });
+    return { ok: false, resolvedPath: rootReal };
+  }
+
   if (isAbsolute(cleaned)) {
     diagnostics.push({
       severity: "error",
@@ -287,8 +300,64 @@ export function validateDirectoryBoundary(
     return { ok: false, resolvedPath: resolvedTarget };
   }
 
+  // Walk every path segment from rootReal downward with lstatSync so broken symlinks
+  // and non-existent paths beneath an external symlink directory cannot bypass checks.
+  const relFromRoot = relative(rootReal, resolvedTarget);
+  const segments = relFromRoot ? relFromRoot.split(sep).filter(Boolean) : [];
+  let cursor = rootReal;
+  let sawInternalSymlink = false;
+
+  for (const seg of segments) {
+    cursor = join(cursor, seg);
+    let st: ReturnType<typeof lstatSync>;
+    try {
+      st = lstatSync(cursor);
+    } catch {
+      break;
+    }
+
+    if (st.isSymbolicLink()) {
+      try {
+        const realSeg = realpathSync(cursor);
+        if (!isInsideRoot(rootReal, realSeg)) {
+          diagnostics.push({
+            severity: "error",
+            category: "boundary",
+            code: "BOUNDARY_SYMLINK_ESCAPE",
+            path: label,
+            message: `${label} ("${cleaned}") traverses a symlink pointing outside the workspace root.`,
+            remediation: "Remove the external symlink and copy or relocate the target inside the workspace.",
+          });
+          return { ok: false, resolvedPath: resolvedTarget };
+        }
+        sawInternalSymlink = true;
+      } catch {
+        // Broken symlink: inspect its raw target to detect external escape attempts.
+        let escapedTarget = true;
+        try {
+          const rawLink = readlinkSync(cursor);
+          const resolvedLink = isAbsolute(rawLink) ? resolve(rawLink) : resolve(dirname(cursor), rawLink);
+          escapedTarget = !isInsideRoot(rootReal, resolvedLink);
+        } catch {
+          escapedTarget = true;
+        }
+        if (escapedTarget) {
+          diagnostics.push({
+            severity: "error",
+            category: "boundary",
+            code: "BOUNDARY_SYMLINK_ESCAPE",
+            path: label,
+            message: `${label} ("${cleaned}") is a broken symlink pointing outside the workspace root.`,
+            remediation: "Remove the broken external symlink from the workspace.",
+          });
+          return { ok: false, resolvedPath: resolvedTarget };
+        }
+        sawInternalSymlink = true;
+      }
+    }
+  }
+
   if (existsSync(resolvedTarget)) {
-    const lstat = lstatSync(resolvedTarget);
     const realTarget = realpathSync(resolvedTarget);
     if (!isInsideRoot(rootReal, realTarget)) {
       diagnostics.push({
@@ -296,21 +365,22 @@ export function validateDirectoryBoundary(
         category: "boundary",
         code: "BOUNDARY_SYMLINK_ESCAPE",
         path: label,
-        message: `${label} ("${cleaned}") is a symlink pointing outside the workspace root.`,
+        message: `${label} ("${cleaned}") resolves outside the workspace root via symlink.`,
         remediation: "Remove the external symlink and copy or relocate the target inside the workspace.",
       });
       return { ok: false, resolvedPath: resolvedTarget };
     }
-    if (lstat.isSymbolicLink()) {
-      diagnostics.push({
-        severity: "warn",
-        category: "boundary",
-        code: "BOUNDARY_SYMLINK_INTERNAL",
-        path: label,
-        message: `${label} ("${cleaned}") is a symlink; archives skip symlinks for determinism.`,
-        remediation: "Prefer regular files and directories inside the eval workspace.",
-      });
-    }
+  }
+
+  if (sawInternalSymlink) {
+    diagnostics.push({
+      severity: "warn",
+      category: "boundary",
+      code: "BOUNDARY_SYMLINK_INTERNAL",
+      path: label,
+      message: `${label} ("${cleaned}") traverses an internal symlink; archives skip symlinks for determinism.`,
+      remediation: "Prefer regular files and directories inside the eval workspace.",
+    });
   }
 
   return { ok: true, resolvedPath: resolvedTarget };
